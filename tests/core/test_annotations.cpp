@@ -215,3 +215,74 @@ TEST_CASE("Drawn dimensions follow their geometry, go with it, and save", "[anno
     s.remove(note);
     CHECK(s.drawnDimensions().empty());
 }
+
+TEST_CASE("Centre marks: a cross at the centre, and centre lines out past the curve", "[annotations]")
+{
+    Sketch s;
+    const Id circle = s.addCircle(20, 10, 8);
+    DrawnDimension d = make(DrawnDimensionKind::CenterMark, {circle});
+    d.textHeight = 2.0;
+    const Id mark = s.addDrawnDimension(d);
+    CHECK(annotation::label(s, s.drawnDimension(mark)).empty());  // (no text)
+    annotation::Graphics g = annotation::graphics(s, s.drawnDimension(mark));
+    REQUIRE(g.valid);
+    CHECK(g.text.text.empty());
+    // Four arms from the centre, 2 long; four centre lines from 3 out (a gap of 1) to 10 (2 past it).
+    REQUIRE(g.lines.size() == 8);
+    double farthest = 0;
+    int arms = 0;
+    for (const auto& l : g.lines) {
+        const double a = dist(l[0], {20, 10}), b = dist(l[1], {20, 10});
+        if (a < 1e-9) {
+            CHECK(b == Approx(2.0));
+            ++arms;
+        }
+        else {
+            CHECK(a == Approx(3.0));
+            CHECK(b == Approx(10.0));
+        }
+        farthest = std::max(farthest, b);
+        CHECK((std::abs(l[0].x - l[1].x) < 1e-9 || std::abs(l[0].y - l[1].y) < 1e-9));  // (level or upright)
+    }
+    CHECK(arms == 4);
+    CHECK(farthest == Approx(10.0));
+
+    // Without centre lines: the cross alone.
+    d = s.drawnDimension(mark);
+    d.centerLines = false;
+    s.setDrawnDimension(d);
+    CHECK(annotation::graphics(s, s.drawnDimension(mark)).lines.size() == 4);
+
+    // It follows the circle.
+    s.point(s.circle(circle).center).x = 50;
+    g = annotation::graphics(s, s.drawnDimension(mark));
+    CHECK(g.lines[0][0].x == Approx(50.0));
+
+    // An arc: centre lines only where the arc is (a quarter, from 0 to 90 degrees: right and up).
+    const Id arc = s.addArc(0, 0, 10, 0, 90);
+    DrawnDimension onArc = make(DrawnDimensionKind::CenterMark, {arc});
+    onArc.textHeight = 2.0;
+    g = annotation::graphics(s, s.drawnDimension(s.addDrawnDimension(onArc)));
+    CHECK(g.lines.size() == 6);  // (4 arms, 2 lines)
+    // An ellipse: along its own axes.
+    const Id e = s.addEllipse(s.addPoint(0, 50), s.addPoint(6, 56), s.addPoint(-3, 53));
+    DrawnDimension onEllipse = make(DrawnDimensionKind::CenterMark, {e});
+    onEllipse.textHeight = 1.0;
+    g = annotation::graphics(s, s.drawnDimension(s.addDrawnDimension(onEllipse)));
+    REQUIRE(g.lines.size() == 8);
+    double reach = 0;
+    for (const auto& l : g.lines) {
+        reach = std::max(reach, dist(l[1], {0, 50}));
+        CHECK(std::abs(std::abs(l[1].x - l[0].x) - std::abs(l[1].y - l[0].y)) < 1e-9);  // (at 45 degrees)
+    }
+    CHECK(reach == Approx(std::hypot(6, 6) + 1.0));
+
+    // Not on a line; saved and loaded with its settings.
+    const Id line = s.addLine(0, 0, 5, 5);
+    CHECK_THROWS(s.addDrawnDimension(make(DrawnDimensionKind::CenterMark, {line})));
+    const Sketch back = fromJson(toJson(s));
+    REQUIRE(back.hasDrawnDimension(mark));
+    CHECK(back.drawnDimension(mark).kind == DrawnDimensionKind::CenterMark);
+    CHECK_FALSE(back.drawnDimension(mark).centerLines);
+    CHECK(back.drawnDimension(mark).textHeight == Approx(2.0));
+}

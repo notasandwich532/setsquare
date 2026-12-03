@@ -71,6 +71,11 @@ void SelectTool::startDrag()
     const core::Sketch& sketch = doc().sketch();
     const auto& selection = view().selection();
 
+    if (sketch.hasDrawnDimension(m_pressed)
+        && sketch.drawnDimension(m_pressed).kind == core::DrawnDimensionKind::CenterMark) {
+        m_state = State::Idle;  // (a centre mark has no label: it stays on its centre)
+        return;
+    }
     if (sketch.hasDrawnDimension(m_pressed)) {
         // A drawn dimension: its label moves (what it measures stays).
         m_labelStart = core::annotation::graphics(sketch, sketch.drawnDimension(m_pressed)).label;

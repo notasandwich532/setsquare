@@ -51,7 +51,7 @@ Download `Setsquare.zip` from the [latest release](https://github.com/notasandwi
 - **Page setup:** paper size, orientation and colour.
 
 ### Annotating and measuring
-- **Drawing annotations:** aligned, horizontal, vertical, radius, diameter, angle, arc length and ordinate dimensions, and leader notes.
+- **Drawing annotations:** aligned, horizontal, vertical, radius, diameter, angle, arc length and ordinate dimensions, leader notes, and centre marks (with or without centre lines).
 - **Measure** lengths, distances, areas and the angle between two lines.
 
 ### Files

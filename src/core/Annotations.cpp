@@ -339,6 +339,75 @@ void leader(Builder& b, const Sketch& s, const DrawnDimension& d, const std::str
     b.landing(label, side, text);
     b.g.label = label;
 }
+
+// A cross at the centre, its arms m long; and its centre lines: on from the arms after a gap, to m
+// past the curve, along its axes (a circle's: level and upright; an ellipse's: its own). An arc's
+// only where the arc is.
+void centerMark(Builder& b, const Sketch& s, const DrawnDimension& d)
+{
+    const Id ref = d.refs[0];
+    const double m = d.textHeight;
+    Vec2 c, axis{1, 0};
+    double reach[2] = {0, 0};  // the curve's extent along each axis (semi-axes)
+    std::optional<std::array<Vec2, 2>> ends;  // an arc's ends, from the centre
+    switch (s.entity(ref).kind()) {
+        case EntityKind::Point: c = pos(s, ref); break;
+        case EntityKind::Circle:
+            c = pos(s, s.circle(ref).center);
+            reach[0] = reach[1] = s.circle(ref).radius;
+            break;
+        case EntityKind::Arc: {
+            const ArcShape a = arcShape(s, ref);
+            c = a.center;
+            reach[0] = reach[1] = a.radius;
+            ends = {{polar(a.startAngle), polar(a.startAngle + a.sweep)}};
+            break;
+        }
+        default: {  // (an ellipse, or part of one)
+            const auto [center, major, minor] = s.ellipseAxes(ref);
+            c = pos(s, center);
+            axis = unit(sub(pos(s, major), c));
+            reach[0] = norm(sub(pos(s, major), c));
+            reach[1] = norm(sub(pos(s, minor), c));
+            if (s.entity(ref).kind() == EntityKind::EllipseArc) {
+                const EllipseArc& e = s.ellipseArc(ref);
+                ends = {{sub(pos(s, e.start), c), sub(pos(s, e.end), c)}};
+            }
+            break;
+        }
+    }
+    // Whether the curve crosses the ray from the centre along `dir` (an arc: counter-clockwise from
+    // its start to its end).
+    auto crosses = [&](Vec2 dir) {
+        if (!ends) {
+            return true;
+        }
+        auto angleOf = [](Vec2 v) { return std::atan2(v.y, v.x); };
+        auto ccw = [](double from, double to) {  // counter-clockwise turn, 0 to 2 pi
+            double t = std::fmod(to - from, 2 * kPi);
+            return t < 0 ? t + 2 * kPi : t;
+        };
+        const double start = angleOf((*ends)[0]);
+        const double sweep = ccw(start, angleOf((*ends)[1]));
+        return ccw(start, angleOf(dir)) <= (sweep == 0 ? 2 * kPi : sweep) + 1e-9;
+    };
+    const Vec2 dirs[4] = {axis, perp(axis), mul(axis, -1), mul(perp(axis), -1)};
+    const double gap = 0.5 * m;
+    for (int i = 0; i < 4; ++i) {
+        const double out = reach[i % 2] + m;  // (to m past the curve)
+        const bool lines = d.centerLines && reach[i % 2] > 0 && crosses(dirs[i]);
+        if (lines && out <= m + gap + 0.5 * m) {
+            b.line(c, add(c, mul(dirs[i], out)));  // (too small a curve for a gap: one line)
+            continue;
+        }
+        b.line(c, add(c, mul(dirs[i], m)));
+        if (lines) {
+            b.line(add(c, mul(dirs[i], m + gap)), add(c, mul(dirs[i], out)));
+        }
+    }
+    b.g.text.at = c;
+    b.g.label = c;
+}
 }  // namespace
 
 double value(const Sketch& s, const DrawnDimension& d)
@@ -410,6 +479,7 @@ std::string defaultText(DrawnDimensionKind kind)
         case DrawnDimensionKind::Angle: return "<>\xC2\xB0";           // °
         case DrawnDimensionKind::ArcLength: return "\xE2\x8C\x92<>";   // ⌒
         case DrawnDimensionKind::Leader: return "Note";
+        case DrawnDimensionKind::CenterMark: return "";
         default: return "<>";
     }
 }
@@ -434,6 +504,7 @@ Graphics graphics(const Sketch& s, const DrawnDimension& d)
         case DrawnDimensionKind::ArcLength: arcLength(b, s, d, text); break;
         case DrawnDimensionKind::Ordinate: leader(b, s, d, text); break;
         case DrawnDimensionKind::Leader: leader(b, s, d, text); break;
+        case DrawnDimensionKind::CenterMark: centerMark(b, s, d); break;
     }
     g.valid = !g.lines.empty() || !g.arcs.empty();
     return g;

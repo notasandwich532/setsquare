@@ -13,6 +13,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
@@ -215,4 +216,43 @@ TEST_CASE("Drawn dimensions: the stroke brush recolours them; Select picks, drag
     f.view.setSelection({id});
     f.view.deleteSelection();
     CHECK(f.sketch().drawnDimensions().empty());
+}
+
+TEST_CASE("Annotate: centre marks, one a click, on circles; their size and centre lines in the panel", "[annotate]")
+{
+    Fixture f;
+    f.tool().setKind(AnnotateTool::Kind::CenterMark);
+    CHECK(f.input<QDoubleSpinBox>("annotateTextHeight")->value() == 2.5);  // (its size: its arms)
+    CHECK_FALSE(f.input<QLineEdit>("annotateText")->isVisibleTo(f.tool().panel()));  // (no text)
+    f.click(65, 20);  // the circle's right side: marked at once
+    const DrawnDimension& d = f.only();
+    CHECK(d.kind == DrawnDimensionKind::CenterMark);
+    CHECK(d.refs == std::vector<Id>{f.circle});
+    CHECK(d.textHeight == 2.5);
+    CHECK(d.centerLines);
+    CHECK(d.style.color == (Color{0x11, 0x22, 0x33, 255}));
+    CHECK(annotation::graphics(f.sketch(), d).lines.size() == 8);
+    saveSnapshot(f.view, QStringLiteral(" (centre mark)"));
+
+    // The one just made is edited by the panel: no centre lines, bigger.
+    QCheckBox* lines = f.input<QCheckBox>("annotateCenterLines");
+    CHECK(lines->isVisibleTo(f.tool().panel()));
+    lines->setChecked(false);
+    f.input<QDoubleSpinBox>("annotateTextHeight")->setValue(3);
+    CHECK_FALSE(f.only().centerLines);
+    CHECK(f.only().textHeight == 3);
+    CHECK(annotation::graphics(f.sketch(), f.only()).lines.size() == 4);
+
+    // A line can't have one (nothing made); the box's corner point can.
+    f.click(25, 10);
+    CHECK(f.sketch().drawnDimensions().size() == 1);
+    f.click(10, 10);
+    CHECK(f.sketch().drawnDimensions().size() == 2);
+
+    // Back to dimensions: the text height is theirs again.
+    lines->setChecked(true);
+    f.tool().setKind(AnnotateTool::Kind::Auto);
+    f.tool().setCurrent(kNoId);
+    CHECK(f.input<QDoubleSpinBox>("annotateTextHeight")->value() == 3.5);
+    CHECK(f.input<QLineEdit>("annotateText")->isVisibleTo(f.tool().panel()));
 }

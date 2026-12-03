@@ -1092,9 +1092,13 @@ QString Editor::annotationArgs(const core::Sketch& s, const core::DrawnDimension
     QStringList args;
     args << QStringLiteral("\"%1\"").arg(QString::fromLatin1(core::toString(d.kind)));
     args << list(s, d.refs);
+    const bool mark = d.kind == core::DrawnDimensionKind::CenterMark;  // (no label, no text)
     const core::annotation::Graphics g = core::annotation::graphics(s, d);
-    if (g.valid) {
+    if (g.valid && !mark) {
         args << QStringLiteral("at=") + pair(g.label);
+    }
+    if (mark && !d.centerLines) {
+        args << QStringLiteral("lines=False");
     }
     if (d.text != core::annotation::defaultText(d.kind)) {
         args << QStringLiteral("text=") + pyString(d.text);
@@ -1136,6 +1140,14 @@ void Editor::setAnnotation(const core::DrawnDimension& d)
     // which stay.
     QStringList args;
     const core::annotation::Graphics g = core::annotation::graphics(m_sketch, now);
+    if (now.kind == core::DrawnDimensionKind::CenterMark) {
+        args << QStringLiteral("text_height=") + number(now.textHeight)
+             << QStringLiteral("lines=") + (now.centerLines ? QStringLiteral("True") : QStringLiteral("False"))
+             << QStringLiteral("color=\"%1\"").arg(QString::fromStdString(now.style.color.hex()))
+             << QStringLiteral("width=") + number(now.style.width);
+        log(QStringLiteral("s.edit_annotation(%1, %2)").arg(name(m_sketch, d.id), args.join(QStringLiteral(", "))));
+        return;
+    }
     if (g.valid) {
         args << QStringLiteral("at=") + pair(g.label);
     }

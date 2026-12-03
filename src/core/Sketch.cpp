@@ -2146,7 +2146,7 @@ constexpr std::pair<DrawnDimensionKind, const char*> kDrawnKinds[] = {
     {DrawnDimensionKind::Vertical, "vertical"},   {DrawnDimensionKind::Radius, "radius"},
     {DrawnDimensionKind::Diameter, "diameter"},   {DrawnDimensionKind::Angle, "angle"},
     {DrawnDimensionKind::ArcLength, "arc_length"}, {DrawnDimensionKind::Ordinate, "ordinate"},
-    {DrawnDimensionKind::Leader, "leader"},
+    {DrawnDimensionKind::Leader, "leader"},       {DrawnDimensionKind::CenterMark, "center_mark"},
 };
 
 // The dimension constraint measuring the same thing, for the kinds that have one.
@@ -2204,6 +2204,14 @@ void Sketch::checkDrawnDimension(DrawnDimension& d) const
     else if (d.kind == DrawnDimensionKind::Ordinate) {
         if (d.refs.size() != 2 || kindOf(d.refs[0]) != EntityKind::Point || kindOf(d.refs[1]) != EntityKind::Point) {
             throw SketchError("an ordinate dimension measures a point from an origin point");
+        }
+    }
+    else if (d.kind == DrawnDimensionKind::CenterMark) {
+        const bool marks = d.refs.size() == 1
+            && (kindOf(d.refs[0]) == EntityKind::Point || kindOf(d.refs[0]) == EntityKind::Circle
+                || kindOf(d.refs[0]) == EntityKind::Arc || isElliptic(d.refs[0]));
+        if (!marks) {
+            throw SketchError("a centre mark goes on a circle, an arc, an ellipse or a point");
         }
     }
     else if (d.refs.size() > 1) {

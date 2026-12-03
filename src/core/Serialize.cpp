@@ -602,6 +602,9 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
                 j["along"] = d.along;
                 j["tip"] = {d.tip.x, d.tip.y};
             }
+            if (!d.centerLines) {
+                j["center_lines"] = false;
+            }
             dims.push_back(std::move(j));
         }
         doc["drawn_dimensions"] = std::move(dims);
@@ -890,6 +893,7 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
             d.decimals = j.value("decimals", -1);
             d.flip = j.value("flip", std::uint8_t{0});
             d.along = j.value("along", 0.0);
+            d.centerLines = j.value("center_lines", true);
             if (j.contains("tip")) {
                 d.tip = {j.at("tip").at(0).get<double>(), j.at("tip").at(1).get<double>()};
             }

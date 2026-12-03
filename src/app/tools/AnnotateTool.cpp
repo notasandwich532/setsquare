@@ -11,6 +11,7 @@
 #include <core/Annotations.h>
 #include <core/Curves.h>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
@@ -32,6 +33,8 @@ namespace
 // What the panel had last time (the tool is made afresh each time it's picked).
 AnnotateTool::Kind s_kind = AnnotateTool::Kind::Auto;
 double s_height = 3.5;
+double s_markSize = 2.5;  // (a centre mark's arms)
+bool s_centerLines = true;
 double s_width = 0.25;
 
 bool isPoint(const core::Sketch& s, Id id)
@@ -75,6 +78,7 @@ DrawnDimensionKind drawnKindOf(AnnotateTool::Kind kind)
         case AnnotateTool::Kind::ArcLength: return DrawnDimensionKind::ArcLength;
         case AnnotateTool::Kind::Ordinate: return DrawnDimensionKind::Ordinate;
         case AnnotateTool::Kind::Leader: return DrawnDimensionKind::Leader;
+        case AnnotateTool::Kind::CenterMark: return DrawnDimensionKind::CenterMark;
         default: return DrawnDimensionKind::Aligned;
     }
 }
@@ -112,6 +116,9 @@ QString AnnotateTool::hint() const
             ? QObject::tr("Leader: click what it points at (a point, a curve, or anywhere)")
             : QObject::tr("Click where its note goes, then type the note in the panel");
     }
+    if (k == Kind::CenterMark) {
+        return QObject::tr("Centre mark: click a circle, arc, ellipse or point to mark its centre (each click makes one)");
+    }
     if (m_pickingOrigin) {
         return QObject::tr("Click the point ordinates are measured from (Esc: as it was)");
     }
@@ -138,7 +145,7 @@ void AnnotateTool::activate()
                                 {QObject::tr("Auto"), QObject::tr("Aligned"), QObject::tr("Horizontal"),
                                  QObject::tr("Vertical"), QObject::tr("Radius"), QObject::tr("Diameter"),
                                  QObject::tr("Angle"), QObject::tr("Arc length"), QObject::tr("Ordinate (X, Y)"),
-                                 QObject::tr("Leader (note)")},
+                                 QObject::tr("Leader (note)"), QObject::tr("Centre mark")},
                                 static_cast<int>(s_kind));
     // Ordinates' origin: a button to pick it (showing which it is), and one back to the sketch's.
     m_originRow = new QWidget;
@@ -179,6 +186,8 @@ void AnnotateTool::activate()
     m_height->setDecimals(2);
     m_width = m_panel->addNumber(QObject::tr("Line width"), "annotateWidth", s_width, 0.0, 50.0);
     m_width->setDecimals(2);
+    m_centerLines = m_panel->addCheck(QObject::tr("Centre lines"), "annotateCenterLines", s_centerLines);
+    m_centerLines->setToolTip(QObject::tr("Lines out from the cross to past the curve (else the cross alone)"));
     m_drawingDecimals = m_panel->addCount(QObject::tr("Drawing's decimals"), "annotateDrawingDecimals",
                                           doc().sketch().dimensionDecimals(), 0, 6);
     m_drawingDecimals->setToolTip(QObject::tr("How many places dimensions in this drawing show unless they say"));
@@ -194,7 +203,11 @@ void AnnotateTool::activate()
     QObject::connect(m_text, &QLineEdit::textEdited, m_panel, [this] { applyPanel(); });
     QObject::connect(m_decimals, &QComboBox::currentIndexChanged, m_panel, [this] { applyPanel(); });
     QObject::connect(m_height, &QDoubleSpinBox::valueChanged, m_panel, [this](double v) {
-        s_height = v;
+        (editingMark() ? s_markSize : s_height) = v;
+        applyPanel();
+    });
+    QObject::connect(m_centerLines, &QCheckBox::toggled, m_panel, [this](bool on) {
+        s_centerLines = on;
         applyPanel();
     });
     QObject::connect(m_width, &QDoubleSpinBox::valueChanged, m_panel, [this](double v) {
@@ -249,6 +262,15 @@ void AnnotateTool::setKind(Kind kind)
     m_kind->setCurrentIndex(static_cast<int>(kind));
 }
 
+bool AnnotateTool::editingMark() const
+{
+    const core::Sketch& s = doc().sketch();
+    if (m_current != kNoId && s.hasDrawnDimension(m_current)) {
+        return s.drawnDimension(m_current).kind == DrawnDimensionKind::CenterMark;
+    }
+    return kind() == Kind::CenterMark;
+}
+
 void AnnotateTool::setCurrent(Id dimension)
 {
     m_current = doc().sketch().hasDrawnDimension(dimension) ? dimension : kNoId;
@@ -276,6 +298,15 @@ void AnnotateTool::syncPanel()
                             : o == kNoId    ? QObject::tr("The sketch's origin")
                                             : QObject::tr("A point (%1)").arg(Editor::name(s, o)));
     m_originReset->setEnabled(o != kNoId);
+    // A centre mark: no text; its size is its arms'.
+    const bool mark = editingMark();
+    m_panel->setRowVisible(m_text, !mark);
+    m_panel->setRowVisible(m_decimals, !mark);
+    m_panel->setRowVisible(m_centerLines, mark);
+    m_panel->setRowLabel(m_height, mark ? QObject::tr("Size") : QObject::tr("Text height"));
+    m_height->setToolTip(mark ? QObject::tr("How far the cross's arms reach from the centre (and the centre lines past "
+                                            "the curve)")
+                              : QString());
     if (m_current != kNoId) {
         // Its settings (its text only where it isn't the usual for its kind).
         const DrawnDimension& d = s.drawnDimension(m_current);
@@ -287,8 +318,11 @@ void AnnotateTool::syncPanel()
         m_decimals->setCurrentIndex(d.decimals + 1);
         m_height->setValue(d.textHeight);
         m_width->setValue(d.style.width);
+        m_centerLines->setChecked(d.centerLines);
     }
     else {
+        m_height->setValue(mark ? s_markSize : s_height);
+        m_centerLines->setChecked(s_centerLines);
         m_text->setPlaceholderText(QString::fromStdString(core::annotation::defaultText(drawnKindOf(kind()))));
     }
     m_syncing = false;
@@ -299,7 +333,8 @@ DrawnDimension AnnotateTool::fromPanel(DrawnDimension d) const
     const QString text = m_text ? m_text->text() : QString();
     d.text = text.isEmpty() ? core::annotation::defaultText(d.kind) : text.toStdString();
     d.decimals = m_decimals ? m_decimals->currentIndex() - 1 : -1;
-    d.textHeight = m_height ? m_height->value() : s_height;
+    d.textHeight = m_height ? m_height->value() : (d.kind == DrawnDimensionKind::CenterMark ? s_markSize : s_height);
+    d.centerLines = m_centerLines ? m_centerLines->isChecked() : s_centerLines;
     d.style.width = m_width ? m_width->value() : s_width;
     return d;
 }
@@ -392,6 +427,17 @@ std::optional<DrawnDimension> AnnotateTool::candidate(const std::vector<Id>& pic
                 return std::nullopt;
             }
             d.refs = {picks[0], from};
+            break;
+        }
+        case Kind::CenterMark: {
+            if (picks.size() != 1 || !s.hasEntity(picks[0])) {
+                return std::nullopt;
+            }
+            const core::EntityKind e = s.entity(picks[0]).kind();
+            if (e == core::EntityKind::Line || e == core::EntityKind::Spline) {
+                return std::nullopt;
+            }
+            d.refs = picks;
             break;
         }
         case Kind::Leader:
@@ -495,6 +541,21 @@ void AnnotateTool::press(const ToolEvent& e)
         }
         return;
     }
+    // A centre mark: made on the spot, on what was clicked.
+    if (k == Kind::CenterMark) {
+        const auto d = geometry ? candidate({hit}, m_mouse) : std::nullopt;
+        if (!d) {
+            emit view().message(QObject::tr("A centre mark goes on a circle, an arc, an ellipse or a point"));
+            return;
+        }
+        Id made = kNoId;
+        view().tryEdit(QObject::tr("Centre mark"), [&](Editor& ed) { made = ed.annotate(*d); });
+        reset();
+        if (made != kNoId) {
+            setCurrent(made);
+        }
+        return;
+    }
     if (k == Kind::Leader && m_picks.empty() && !m_freeTip) {
         if (geometry && !s.isAxis(hit)) {
             m_picks = {hit};
@@ -548,7 +609,8 @@ void AnnotateTool::move(const ToolEvent& e)
     m_mouse = e.world;
     if (m_picks.empty() && !m_freeTip) {
         const Id dim = view().annotationAt(e.screen);
-        view().setHovered(dim != kNoId ? dim : view().pickAt(e.screen, false));
+        m_hover = dim != kNoId ? kNoId : view().pickAt(e.screen, false);
+        view().setHovered(dim != kNoId ? dim : m_hover);
     }
     refresh();
 }
@@ -604,7 +666,9 @@ void AnnotateTool::paintOverlay(QPainter& painter)
         painter.drawLine(at + QPointF(-14, 0), at + QPointF(14, 0));
         painter.drawLine(at + QPointF(0, -14), at + QPointF(0, 14));
     }
-    const auto d = candidate(m_picks, m_mouse);
+    // (A centre mark: shown on what it would go on.)
+    const bool mark = kind() == Kind::CenterMark && m_picks.empty() && m_hover != kNoId;
+    const auto d = mark ? candidate({m_hover}, m_mouse) : candidate(m_picks, m_mouse);
     if (!d) {
         return;
     }

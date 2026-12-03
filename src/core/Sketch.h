@@ -465,6 +465,8 @@ enum class DrawnDimensionKind
     Ordinate,    // (point, origin point): the point's x and y from the origin's, on a leader to it
     Leader,      // an arrow to (point), to (curve) at parameter `along`, or to `tip` (no refs); its
                  // text is a note
+    CenterMark,  // (circle|arc|ellipse|elliptical arc|point): a cross at its centre, its arms
+                 // `textHeight` long, and (`centerLines`) centre lines out past the curve; no text
 };
 const char* toString(DrawnDimensionKind kind);
 bool drawnDimensionKindFromString(const std::string& name, DrawnDimensionKind& out);
@@ -484,8 +486,9 @@ struct DrawnDimension
     std::string text = "<>";
     std::string font;         // family
     int decimals = -1;        // places after the point; -1: the drawing's (Sketch::dimensionDecimals)
-    double textHeight = 3.5;  // capital letter height, mm
-    StrokeStyle style;        // colour (lines, arrows and text) and line width
+    double textHeight = 3.5;  // capital letter height, mm (a CenterMark's: its cross's arms)
+    bool centerLines = true;  // CenterMark: with centre lines out past the curve (else the cross alone)
+    StrokeStyle style;       // colour (lines, arrows and text) and line width
     Id sublayer = kNoId;
 };
 
