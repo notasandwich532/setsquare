@@ -3,6 +3,7 @@
 
 #include <core/Annotations.h>
 #include <core/Builders.h>
+#include <core/Export.h>
 #include <core/Serialize.h>
 
 #include <catch2/catch_approx.hpp>
@@ -187,6 +188,7 @@ TEST_CASE("Drawn dimensions follow their geometry, go with it, and save", "[anno
     DrawnDimension width = make(DrawnDimensionKind::Horizontal, {box.sides[0]});
     width.decimals = 1;
     width.style.color = Color{0x12, 0x34, 0x56, 255};
+    width.hasColor = true;
     width.style.width = 0.35;
     width.textHeight = 5;
     width.font = "Arial";
@@ -201,7 +203,9 @@ TEST_CASE("Drawn dimensions follow their geometry, go with it, and save", "[anno
     CHECK(back.kind == DrawnDimensionKind::Horizontal);
     CHECK(back.refs == width.refs);
     CHECK(back.decimals == 1);
+    CHECK(back.hasColor);
     CHECK(back.style.color == width.style.color);
+    CHECK_FALSE(loaded.drawnDimension(note).hasColor);  // (none of its own: stays so)
     CHECK(back.style.width == Approx(0.35));
     CHECK(back.textHeight == Approx(5));
     CHECK(back.font == "Arial");
@@ -285,4 +289,23 @@ TEST_CASE("Centre marks: a cross at the centre, and centre lines out past the cu
     CHECK(back.drawnDimension(mark).kind == DrawnDimensionKind::CenterMark);
     CHECK_FALSE(back.drawnDimension(mark).centerLines);
     CHECK(back.drawnDimension(mark).textHeight == Approx(2.0));
+}
+TEST_CASE("Drawn dimensions without a colour of their own export black, as curves without a stroke", "[annotations]")
+{
+    Sketch s;
+    const Id line = s.addLine(s.addPoint(0, 0), s.addPoint(30, 0));
+    s.addDrawnDimension(make(DrawnDimensionKind::Aligned, {line}));
+    exporter::SvgOptions o;
+    o.undecorated = false;  // (only the dimension)
+    const std::string svg = exporter::toSvg(s, o);
+    CHECK(svg.find("#000000") != std::string::npos);
+    CHECK(svg.find("#ffffff") == std::string::npos);
+    // Coloured: in its colour.
+    DrawnDimension d = s.drawnDimensions().begin()->second;
+    d.hasColor = true;
+    d.style.color = Color{0x12, 0x34, 0x56, 255};
+    s.setDrawnDimension(d);
+    const std::string coloured = exporter::toSvg(s, o);
+    CHECK(coloured.find("#123456") != std::string::npos);
+    CHECK(coloured.find("#000000") == std::string::npos);
 }

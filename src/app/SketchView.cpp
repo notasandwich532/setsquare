@@ -2388,7 +2388,10 @@ void SketchView::drawSketch(QPainter& painter, core::Id only) const
         if ((only != core::kNoId && id != only) || hidden(id) || !inLayer(id)) {
             continue;
         }
-        QColor color(d.style.color.r, d.style.color.g, d.style.color.b, d.style.color.a);
+        // (None of its own: as plain geometry shows, as uncoloured text is.)
+        QColor color = d.hasColor ? QColor(d.style.color.r, d.style.color.g, d.style.color.b, d.style.color.a)
+                     : onPaper    ? QColor(Qt::black)
+                                  : colors.fullyConstrained;
         if (m_selection.contains(id)) {
             color = colors.selection;
         }

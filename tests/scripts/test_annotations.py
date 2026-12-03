@@ -36,7 +36,7 @@ assert w.sublayer.annotations and not s.sublayer.annotations  # (s.sublayer: the
 assert sides[0].sublayer == s.sublayer
 
 # Their look: black and 0.25 mm unless given; changed with edit_annotation.
-assert w.color == "#000000" and isclose(w.width, 0.25) and isclose(w.text_height, 3.5)
+assert w.color is None and isclose(w.width, 0.25) and isclose(w.text_height, 3.5)
 s.edit_annotation(w, color="#ff0000", width=0.5, text_height=5, decimals=3)
 assert w.color == "#ff0000" and isclose(w.width, 0.5) and isclose(w.text_height, 5) and w.label == "40.000"
 s.edit_annotation(w, decimals=-1)

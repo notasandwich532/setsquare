@@ -1087,6 +1087,15 @@ void Editor::setImage(const core::Image& image)
     log(call + QLatin1Char(')'));
 }
 
+namespace
+{
+// An annotation's colour as a script gives it: "#rrggbb", or "none" (black when exported).
+QString annotationColor(const core::DrawnDimension& d)
+{
+    return d.hasColor ? QStringLiteral("\"%1\"").arg(QString::fromStdString(d.style.color.hex())) : QStringLiteral("\"none\"");
+}
+}  // namespace
+
 QString Editor::annotationArgs(const core::Sketch& s, const core::DrawnDimension& d)
 {
     QStringList args;
@@ -1109,7 +1118,9 @@ QString Editor::annotationArgs(const core::Sketch& s, const core::DrawnDimension
     if (d.textHeight != core::DrawnDimension{}.textHeight) {
         args << QStringLiteral("text_height=") + number(d.textHeight);
     }
-    args << QStringLiteral("color=\"%1\"").arg(QString::fromStdString(d.style.color.hex()));
+    if (d.hasColor) {
+        args << QStringLiteral("color=\"%1\"").arg(QString::fromStdString(d.style.color.hex()));
+    }
     args << QStringLiteral("width=") + number(d.style.width);
     if (d.kind == core::DrawnDimensionKind::Leader) {
         if (d.refs.empty()) {
@@ -1143,8 +1154,7 @@ void Editor::setAnnotation(const core::DrawnDimension& d)
     if (now.kind == core::DrawnDimensionKind::CenterMark) {
         args << QStringLiteral("text_height=") + number(now.textHeight)
              << QStringLiteral("lines=") + (now.centerLines ? QStringLiteral("True") : QStringLiteral("False"))
-             << QStringLiteral("color=\"%1\"").arg(QString::fromStdString(now.style.color.hex()))
-             << QStringLiteral("width=") + number(now.style.width);
+             << QStringLiteral("color=") + annotationColor(now) << QStringLiteral("width=") + number(now.style.width);
         log(QStringLiteral("s.edit_annotation(%1, %2)").arg(name(m_sketch, d.id), args.join(QStringLiteral(", "))));
         return;
     }
@@ -1153,7 +1163,7 @@ void Editor::setAnnotation(const core::DrawnDimension& d)
     }
     args << QStringLiteral("text=") + pyString(now.text) << QStringLiteral("decimals=%1").arg(now.decimals)
          << QStringLiteral("text_height=") + number(now.textHeight)
-         << QStringLiteral("color=\"%1\"").arg(QString::fromStdString(now.style.color.hex()))
+         << QStringLiteral("color=") + annotationColor(now)
          << QStringLiteral("width=") + number(now.style.width);
     if (now.kind == core::DrawnDimensionKind::Ordinate && now.refs.size() == 2) {
         args << QStringLiteral("origin=") + name(m_sketch, now.refs[1]);

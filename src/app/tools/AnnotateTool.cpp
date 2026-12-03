@@ -392,10 +392,12 @@ void AnnotateTool::setOrigin(Id point)
 
 bool AnnotateTool::takeColor(const core::Color& color, bool second)
 {
-    // Colour 1 recolours the one being edited too (and becomes Colour 1, for the next ones).
+    // Colour 1 colours the one being edited. (New ones have none of their own: black when
+    // exported, as curves without a stroke are, until coloured here or by the stroke brush.)
     if (!second && m_current != kNoId && doc().sketch().hasDrawnDimension(m_current)) {
         DrawnDimension d = doc().sketch().drawnDimension(m_current);
         d.style.color = color;
+        d.hasColor = true;
         view().tryEdit(QObject::tr("Colour"), [&](Editor& ed) { ed.setAnnotation(d); });
     }
     return false;
@@ -495,7 +497,6 @@ std::optional<DrawnDimension> AnnotateTool::candidate(const std::vector<Id>& pic
     }
     d = fromPanel(d);
     d.font = textshapes::defaultFamily().toStdString();
-    d.style.color = view().paint().color1;
     const core::Vec2 off = core::annotation::labelOffsetFor(s, d, at);
     d.labelX = off.x;
     d.labelY = off.y;
@@ -672,7 +673,7 @@ void AnnotateTool::paintOverlay(QPainter& painter)
     if (!d) {
         return;
     }
-    QColor color(d->style.color.r, d->style.color.g, d->style.color.b);
+    QColor color = theme::canvas().fullyConstrained;  // (as it'll show: it has no colour yet)
     color.setAlpha(170);
     view().drawAnnotation(painter, *d, color);
 }

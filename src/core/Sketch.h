@@ -488,7 +488,10 @@ struct DrawnDimension
     int decimals = -1;        // places after the point; -1: the drawing's (Sketch::dimensionDecimals)
     double textHeight = 3.5;  // capital letter height, mm (a CenterMark's: its cross's arms)
     bool centerLines = true;  // CenterMark: with centre lines out past the curve (else the cross alone)
-    StrokeStyle style;       // colour (lines, arrows and text) and line width
+    // Colour (lines, arrows and text; only when `hasColor`) and line width. Without a colour of its
+    // own it's drawn as plain geometry is: black when exported, the canvas's own colour on screen.
+    StrokeStyle style;
+    bool hasColor = false;
     Id sublayer = kNoId;
 };
 

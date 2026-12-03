@@ -152,15 +152,23 @@ void StrokeBrushTool::clickAt(QPointF screen, Qt::KeyboardModifiers modifiers)
         core::DrawnDimension d = doc().sketch().drawnDimension(dim);
         if (modifiers & Qt::AltModifier) {
             SketchView::Paint paint = view().paint();
-            paint.color1 = d.style.color;
+            if (d.hasColor) {
+                paint.color1 = d.style.color;
+            }
             paint.width = d.style.width;
             view().setPaint(paint);
             return;
         }
         if (modifiers & Qt::ControlModifier) {
-            return;  // (they always have a colour: nothing to take off)
+            // Its colour taken off: black when exported again, as a curve without a stroke.
+            if (d.hasColor) {
+                d.hasColor = false;
+                view().tryEdit(QObject::tr("Remove colour"), [&](Editor& ed) { ed.setAnnotation(d); });
+            }
+            return;
         }
         d.style.color = view().paint().color1;
+        d.hasColor = true;
         d.style.width = std::max(0.0, view().paint().width);
         view().tryEdit(QObject::tr("Stroke"), [&](Editor& ed) { ed.setAnnotation(d); });
         return;

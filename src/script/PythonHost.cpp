@@ -619,7 +619,12 @@ void annotationSettings(core::DrawnDimension& d, const py::object& at, const py:
         d.style.width = width.cast<double>();
     }
     if (!color.is_none()) {
-        d.style.color = colorArg(color);
+        // ("none": no colour of its own; black when exported, as curves without a stroke)
+        const bool none = py::isinstance<py::str>(color) && color.cast<std::string>() == "none";
+        d.hasColor = !none;
+        if (!none) {
+            d.style.color = colorArg(color);
+        }
     }
     if (!font.is_none()) {
         d.font = font.cast<std::string>();
@@ -1394,7 +1399,10 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                                "Capital letter height, mm.")
         .def_property_readonly("width", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).style.width; },
                                "Line width, mm.")
-        .def_property_readonly("color", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).style.color.hex(); })
+        .def_property_readonly("color", [annotationOf](const AnnotationH& a) -> py::object {
+            const core::DrawnDimension& d = annotationOf(a.id);
+            return d.hasColor ? py::cast(d.style.color.hex()) : py::none();
+        }, "Its colour, or None: none of its own (black when exported, as curves without a stroke).")
         .def_property_readonly("font", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).font; })
         .def_property_readonly("lines", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).centerLines; },
                                "A centre mark's: whether it has centre lines out past the curve.")
@@ -2047,7 +2055,6 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             }
             d.text = core::annotation::defaultText(d.kind);
             d.font = textshapes::defaultFamily().toStdString();
-            d.style.color = core::Color{0, 0, 0, 255};
             d.style.width = 0.25;
             if (d.kind == core::DrawnDimensionKind::Ordinate && d.refs.size() == 1 && sketch().origin() != kNoId) {
                 d.refs.push_back(sketch().origin());  // (from the origin, unless given)
@@ -2070,7 +2077,8 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "ellipse or point: a cross at its centre, text_height= its arms (2.5), lines=False for no centre lines). at: where the label "
            "goes. text: what it says, <> standing for the value (the default: '<>', 'R<>', 'Ø<>', '<>°', '⌒<>'; a "
            "leader's 'Note'). decimals: places after the point (None: the drawing's). text_height (mm, capital "
-           "letters; 3.5), width (line width, mm; 0.25), color (black), font.")
+           "letters; 3.5), width (line width, mm; 0.25), color (none: black when exported, as curves without a stroke; \"none\" takes "
+           "one off), font.")
         .def("edit_annotation", [](const SketchH&, py::handle item, py::object at, py::object text, py::object decimals,
                                    py::object textHeight, py::object width, py::object color, py::object font,
                                    py::object origin, py::object along, py::object tip, py::object flip,

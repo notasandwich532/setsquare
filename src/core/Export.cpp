@@ -1102,7 +1102,7 @@ std::string writeSvg(const Sketch& s, const SvgOptions& o, SvgPieces* pieces)
             }
             // Drawn dimensions: their lines and arcs, arrowheads, then their text.
             for (const auto& [d, dg] : sub.dims) {
-                const Color& c = d->style.color;
+                const Color c = d->hasColor ? d->style.color : o.plain.color;  // (none of its own: as plain curves)
                 const std::string opacity = c.a < 255 ? num(c.a / 255.0) : std::string();
                 std::string lines;
                 for (const auto& l : dg.lines) {
@@ -1537,9 +1537,11 @@ std::string toDxf(const Sketch& s, const DxfOptions& o)
                 continue;
             }
             if (annotation::Graphics g = annotation::graphics(s, d); g.valid) {
-                Look l;  // (their colour is part of them: kept even without styles)
-                l.aci = nearestAci(d.style.color);
-                l.color = d.style.color;
+                Look l;  // (their colour is part of them: kept even without styles; none: the layer's, as plain curves)
+                if (d.hasColor) {
+                    l.aci = nearestAci(d.style.color);
+                    l.color = d.style.color;
+                }
                 if (o.styles) {
                     l.weight = lineWeight(d.style.width);
                 }

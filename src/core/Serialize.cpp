@@ -589,9 +589,11 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
                    {"text", d.text},
                    {"font", d.font},
                    {"text_height", d.textHeight},
-                   {"color", d.style.color.hex()},
                    {"width", d.style.width},
                    {"sublayer", d.sublayer}};
+            if (d.hasColor) {
+                j["color"] = d.style.color.hex();
+            }
             if (d.decimals >= 0) {
                 j["decimals"] = d.decimals;
             }
@@ -897,9 +899,12 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
             if (j.contains("tip")) {
                 d.tip = {j.at("tip").at(0).get<double>(), j.at("tip").at(1).get<double>()};
             }
-            const std::string color = j.value("color", std::string("#ffffff"));
-            if (!Color::fromHex(color, d.style.color)) {
-                throw SketchError("bad dimension colour '" + color + "'");
+            if (j.contains("color")) {  // (none: drawn as plain geometry is)
+                const std::string color = j.at("color").get<std::string>();
+                if (!Color::fromHex(color, d.style.color)) {
+                    throw SketchError("bad dimension colour '" + color + "'");
+                }
+                d.hasColor = true;
             }
             d.style.width = std::max(0.0, j.value("width", d.style.width));
             d.sublayer = j.value("sublayer", Id{kNoId});

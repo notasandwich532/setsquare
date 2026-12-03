@@ -80,7 +80,7 @@ struct Fixture
 };
 }  // namespace
 
-TEST_CASE("Annotate: pick, then place; in Colour 1, with the panel's settings", "[annotate]")
+TEST_CASE("Annotate: pick, then place; uncoloured, with the panel's settings", "[annotate]")
 {
     Fixture f;
     f.click(25, 10);  // the bottom side
@@ -89,7 +89,7 @@ TEST_CASE("Annotate: pick, then place; in Colour 1, with the panel's settings", 
     const DrawnDimension& d = f.only();
     CHECK((d.kind == DrawnDimensionKind::Horizontal || d.kind == DrawnDimensionKind::Aligned));
     CHECK(f.label(d) == "30.00");
-    CHECK(d.style.color == (Color{0x11, 0x22, 0x33, 255}));
+    CHECK_FALSE(d.hasColor);  // (none of its own, as a curve without a stroke: black when exported)
     CHECK(d.textHeight == 3.5);
     CHECK(f.tool().current() == d.id);  // (the panel now edits it)
 
@@ -190,9 +190,14 @@ TEST_CASE("Drawn dimensions: the stroke brush recolours them; Select picks, drag
     f.view.setPaint(paint);
     f.view.setTool(ToolKind::StrokeBrush);
     const Vec2 t = f.textAt(f.only());
+    CHECK_FALSE(f.only().hasColor);
     f.click(t.x, t.y + 1);
+    CHECK(f.only().hasColor);
     CHECK(f.only().style.color == (Color{0xff, 0, 0, 255}));
     CHECK(f.only().style.width == 0.7);
+    f.click(t.x, t.y + 1, Qt::ControlModifier);  // (Ctrl: its colour off again)
+    CHECK_FALSE(f.only().hasColor);
+    f.click(t.x, t.y + 1);
 
     f.view.setTool(ToolKind::Select);
     f.click(t.x, t.y + 1);
@@ -230,7 +235,7 @@ TEST_CASE("Annotate: centre marks, one a click, on circles; their size and centr
     CHECK(d.refs == std::vector<Id>{f.circle});
     CHECK(d.textHeight == 2.5);
     CHECK(d.centerLines);
-    CHECK(d.style.color == (Color{0x11, 0x22, 0x33, 255}));
+    CHECK_FALSE(d.hasColor);
     CHECK(annotation::graphics(f.sketch(), d).lines.size() == 8);
     saveSnapshot(f.view, QStringLiteral(" (centre mark)"));
 
