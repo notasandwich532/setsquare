@@ -520,6 +520,64 @@ core::Id SketchView::annotationAt(QPointF screen, bool textOnly) const
     return found;
 }
 
+std::vector<core::Id> SketchView::annotationsInBox(QPointF corner1, QPointF corner2, bool crossing) const
+{
+    const core::Sketch& s = m_doc.sketch();
+    const QRectF box = QRectF(corner1, corner2).normalized();
+    const QLineF edges[4] = {{box.topLeft(), box.topRight()}, {box.topRight(), box.bottomRight()},
+                             {box.bottomRight(), box.bottomLeft()}, {box.bottomLeft(), box.topLeft()}};
+    std::vector<core::Id> out;
+    for (const auto& [id, d] : s.drawnDimensions()) {  // (those annotationAt could pick)
+        const core::Id layer = s.layerOf(id);
+        if (!s.isShown(id) || (layer != core::kNoId && s.hasLayer(layer) && !s.layer(layer).visible)
+            || (!m_presentation && layer != s.activeLayer())) {
+            continue;
+        }
+        const core::annotation::Graphics g = core::annotation::graphics(s, d);
+        if (!g.valid) {
+            continue;
+        }
+        // Everything it's drawn with, as pieces of line on screen (arcs in short ones, the text by
+        // its box).
+        std::vector<QLineF> pieces;
+        for (const auto& l : g.lines) {
+            pieces.emplace_back(toScreen(l[0]), toScreen(l[1]));
+        }
+        for (const auto& a : g.arcs) {
+            auto at = [&](int k) {
+                const double angle = a.start + a.sweep * k / 24.0;
+                return toScreen({a.center.x + a.radius * std::cos(angle), a.center.y + a.radius * std::sin(angle)});
+            };
+            for (int i = 0; i < 24; ++i) {
+                pieces.emplace_back(at(i), at(i + 1));
+            }
+        }
+        for (const auto& arrow : g.arrows) {
+            for (int i = 0; i < 3; ++i) {
+                pieces.emplace_back(toScreen(arrow[static_cast<size_t>(i)]), toScreen(arrow[static_cast<size_t>((i + 1) % 3)]));
+            }
+        }
+        if (!g.text.text.empty()) {
+            const AnnotationText t = annotationText(g, d, [this](core::Vec2 p) { return toScreen(p); }, m_zoom);
+            const QFontMetricsF fm(t.font);
+            const QPolygonF around = t.toScreen.map(QPolygonF(QRectF(t.left, -fm.ascent(), t.width, fm.ascent())));
+            for (int i = 0; i < around.size(); ++i) {
+                pieces.emplace_back(around[i], around[(i + 1) % around.size()]);
+            }
+        }
+        // Window (left to right): all of it inside. Crossing: any of it inside or across an edge.
+        auto inside = [&](const QLineF& l) { return box.contains(l.p1()) && box.contains(l.p2()); };
+        auto touches = [&](const QLineF& l) {
+            return box.contains(l.p1()) || box.contains(l.p2())
+                || std::ranges::any_of(edges, [&](const QLineF& e) { return l.intersects(e) == QLineF::BoundedIntersection; });
+        };
+        if (!pieces.empty() && (crossing ? std::ranges::any_of(pieces, touches) : std::ranges::all_of(pieces, inside))) {
+            out.push_back(id);
+        }
+    }
+    return out;
+}
+
 void SketchView::editHatch(core::Id fill)
 {
     setTool(ToolKind::Hatch);

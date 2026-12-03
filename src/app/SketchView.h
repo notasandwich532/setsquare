@@ -111,6 +111,9 @@ public:
     // layer (any shown, in presentation view); the Annotate tool, editing one.
     void drawAnnotation(QPainter& painter, const core::DrawnDimension& d, std::optional<QColor> color = std::nullopt) const;
     core::Id annotationAt(QPointF screen, bool textOnly = false) const;
+    // The drawn dimensions a box (screen corners) takes: all of each inside it, or (`crossing`) any
+    // part of each, as box selection takes curves.
+    std::vector<core::Id> annotationsInBox(QPointF corner1, QPointF corner2, bool crossing) const;
     void editAnnotation(core::Id dimension);
     class AnnotateTool* annotateTool() const;
 

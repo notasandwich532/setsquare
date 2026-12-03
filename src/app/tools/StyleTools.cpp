@@ -30,8 +30,9 @@ constexpr double kDragPixels = 4.0;  // a press that moves further than this dra
 QString StrokeBrushTool::hint() const
 {
     if (m_boxing) {
-        return m_boxEnd.x() >= m_pressScreen.x() ? QObject::tr("Stroke brush: curves fully inside the box")
-                                                 : QObject::tr("Stroke brush: every curve the box touches");
+        return m_boxEnd.x() >= m_pressScreen.x()
+            ? QObject::tr("Stroke brush: curves and annotations fully inside the box")
+            : QObject::tr("Stroke brush: every curve and annotation the box touches");
     }
     return QObject::tr("Stroke brush: click a curve (double-click: its chain, drag: a box of them) to give it the "
                        "current colour and line style. Ctrl removes strokes; Alt+click picks one up");
@@ -50,7 +51,7 @@ Id StrokeBrushTool::curveAt(QPointF screen) const
     return hit;
 }
 
-void StrokeBrushTool::apply(const std::vector<Id>& curves, bool clear)
+void StrokeBrushTool::apply(const std::vector<Id>& curves, bool clear, const std::vector<Id>& dimensions)
 {
     const core::Sketch& s = doc().sketch();
     const core::StrokeStyle style = view().paint().stroke();
@@ -61,15 +62,43 @@ void StrokeBrushTool::apply(const std::vector<Id>& curves, bool clear)
             todo.push_back(c);  // (no undo step for what's already so)
         }
     }
-    if (todo.empty()) {
+    // Drawn dimensions: Colour 1 and the width (cleared: no colour of their own).
+    std::vector<core::DrawnDimension> dims;
+    for (Id id : dimensions) {
+        core::DrawnDimension d = s.drawnDimension(id);
+        if (clear) {
+            if (!d.hasColor) {
+                continue;
+            }
+            d.hasColor = false;
+        }
+        else {
+            const double width = std::max(0.0, view().paint().width);
+            if (d.hasColor && d.style.color == view().paint().color1 && d.style.width == width) {
+                continue;
+            }
+            d.hasColor = true;
+            d.style.color = view().paint().color1;
+            d.style.width = width;
+        }
+        dims.push_back(std::move(d));
+    }
+    if (todo.empty() && dims.empty()) {
         return;
     }
-    if (clear) {
-        view().tryEdit(QObject::tr("Remove stroke"), [&](Editor& ed) { ed.clearStroke(todo); });
-    }
-    else {
-        view().tryEdit(QObject::tr("Stroke"), [&](Editor& ed) { ed.setStroke(todo, style); });
-    }
+    view().tryEdit(clear ? QObject::tr("Remove stroke") : QObject::tr("Stroke"), [&](Editor& ed) {
+        if (!todo.empty()) {
+            if (clear) {
+                ed.clearStroke(todo);
+            }
+            else {
+                ed.setStroke(todo, style);
+            }
+        }
+        for (const core::DrawnDimension& d : dims) {
+            ed.setAnnotation(d);
+        }
+    });
 }
 
 void StrokeBrushTool::press(const ToolEvent& e)
@@ -142,7 +171,7 @@ void StrokeBrushTool::applyBox(bool clear)
             curves.push_back(id);
         }
     }
-    apply(curves, clear);
+    apply(curves, clear, view().annotationsInBox(m_pressScreen, m_boxEnd, crossing));
 }
 
 void StrokeBrushTool::clickAt(QPointF screen, Qt::KeyboardModifiers modifiers)

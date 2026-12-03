@@ -261,3 +261,39 @@ TEST_CASE("Annotate: centre marks, one a click, on circles; their size and centr
     CHECK(f.input<QDoubleSpinBox>("annotateTextHeight")->value() == 3.5);
     CHECK(f.input<QLineEdit>("annotateText")->isVisibleTo(f.tool().panel()));
 }
+TEST_CASE("Drawn dimensions: a stroke brush box takes them too (window: all inside; crossing: touched)", "[annotate]")
+{
+    Fixture f;
+    f.click(25, 10);
+    f.click(25, 3);  // a dimension under the box's bottom side
+    REQUIRE_FALSE(f.only().hasColor);
+    SketchView::Paint paint = f.view.paint();
+    paint.color1 = Color{0, 0x80, 0, 255};
+    paint.width = 0.5;
+    f.view.setPaint(paint);
+    f.view.setTool(ToolKind::StrokeBrush);
+    auto drag = [&](Vec2 from, Vec2 to, Qt::KeyboardModifiers mods = {}) {
+        QTest::mousePress(&f.view, Qt::LeftButton, mods, f.at(from.x, from.y));
+        QTest::mouseMove(&f.view, f.at((from.x + to.x) / 2, (from.y + to.y) / 2));
+        QTest::mouseMove(&f.view, f.at(to.x, to.y));
+        QTest::mouseRelease(&f.view, Qt::LeftButton, mods, f.at(to.x, to.y));
+    };
+
+    // Window, left to right, round only the top of the box: neither the dimension nor its side.
+    drag({0, 35}, {50, 12});
+    CHECK_FALSE(f.only().hasColor);
+    // Round all of it: the box's sides and the dimension, in one undo step.
+    drag({0, 35}, {50, -10});
+    CHECK(f.only().hasColor);
+    CHECK(f.only().style.color == (Color{0, 0x80, 0, 255}));
+    CHECK(f.only().style.width == 0.5);
+    REQUIRE(f.sketch().stroke(f.box.sides[0]));
+    f.doc.undo();
+    CHECK_FALSE(f.only().hasColor);
+    CHECK_FALSE(f.sketch().stroke(f.box.sides[0]));
+    f.doc.redo();
+
+    // Crossing (right to left) over just its middle, with Ctrl: its colour off.
+    drag({27, 1}, {23, 5}, Qt::ControlModifier);
+    CHECK_FALSE(f.only().hasColor);
+}

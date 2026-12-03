@@ -35,7 +35,9 @@ private:
     core::Id curveAt(QPointF screen) const;
     void clickAt(QPointF screen, Qt::KeyboardModifiers modifiers);
     void applyBox(bool clear);
-    void apply(const std::vector<core::Id>& curves, bool clear);
+    // Curves (and drawn dimensions: Colour 1 and the width; cleared: their colour off) given the
+    // stroke, or cleared: one undo step.
+    void apply(const std::vector<core::Id>& curves, bool clear, const std::vector<core::Id>& dimensions = {});
 
     core::Id m_hover = core::kNoId;
     bool m_pressed = false;
