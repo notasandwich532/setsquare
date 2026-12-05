@@ -287,3 +287,38 @@ TEST_CASE("DXF keeps the drawing's layers, each split by kind; names as DXF allo
     CHECK(std::ranges::find(table, "GEOMETRY") == table.end());
     CHECK(std::ranges::find(table, "Outline - FILLS") == table.end());  // (nothing on it)
 }
+
+TEST_CASE("SVG fill outlines stay exact where curves meet a hair apart", "[export][svg]")
+{
+    // A square-ish outline: three lines and a curved side (a spline), whose ends are a few
+    // micrometres from the lines' ends (as traced drawings have them). The fill's corners are merged
+    // there; the outline is still written as its curves, not as points along them.
+    Sketch s;
+    const Id a = s.addPoint(0, 0), b = s.addPoint(20, 0), c = s.addPoint(20, 20), d = s.addPoint(0, 20);
+    s.addLine(a, b);
+    s.addLine(c, d);
+    s.addLine(d, a);
+    Spline side;
+    side.kind = SplineKind::Control;
+    side.points = {s.addPoint(20, 8e-6), s.addPoint(30, 7), s.addPoint(30, 13), s.addPoint(20 + 8e-6, 20)};
+    s.addSpline(side);
+    Fill f;
+    f.color = Color{0x33, 0x66, 0x99, 255};
+    f.seed = Point{10, 10};
+    f.layer = s.activeLayer();
+    s.addFill(f);
+    exporter::SvgOptions o;
+    o.undecorated = false;
+    const std::string svg = exporter::toSvg(s, o);
+    const size_t fill = svg.find("#336699");
+    REQUIRE(fill != std::string::npos);
+    const size_t start = svg.rfind("<path d=\"", fill);
+    const std::string path = svg.substr(start, fill - start);
+    INFO(path);
+    CHECK(path.find('C') != std::string::npos);  // (its curved side as a curve)
+    size_t segments = 0;
+    for (size_t at = path.find(" L"); at != std::string::npos; at = path.find(" L", at + 1)) {
+        ++segments;
+    }
+    CHECK(segments <= 4);  // (its three lines; not hundreds of points)
+}

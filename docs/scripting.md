@@ -359,7 +359,9 @@ s.import_file("part.setsq", into="new_layer")    # its layers as they are (more 
                                                  #   named after the file); "new_sublayer", "sublayer"
 s.import_file("part.setsq", placement="center", at=(100, 50))
 #   moved: what was on its origin (and axes) is on a point of its own (and level/upright lines
-#   through it), free to be put where it's wanted
+#   through it), free to be put where it's wanted. What was on its page's frame (lines from a
+#   page corner, say) goes onto this drawing's, where it's left in place on a page the same; else
+#   onto a construction frame of its own there (fixed; moved, held level with that point)
 ```
 In the app: **File → Save Selection As…**, **Save As File…** on a layer or sublayer in the
 Browser, and **File → Import…** for `.setsq` files.

@@ -43,15 +43,18 @@ struct Report
     Id folder = kNoId;          // made for them: more than one layer, new layers
     std::vector<Id> sublayers;  // made (or used)
     std::vector<Id> origins;    // points made to stand for its origin
+    int pageFrames = 0;         // stand-ins made for its page's frame (one a layer that uses it)
     int curves = 0, constraints = 0, fills = 0, texts = 0, images = 0, annotations = 0, parameters = 0;
-    int dropped = 0;  // constraints and annotations on what isn't there (its page's frame)
+    int dropped = 0;  // constraints and annotations on what isn't there (an axis's hidden end)
 };
 
 // Names of `part`'s parameters that `drawing` has too (ignoring case, as names are).
 std::vector<std::string> clashingParameters(const Sketch& drawing, const Sketch& part);
 
-// Puts all of `part` into `drawing` (an undoable edit's working copy). Throws SketchError if a
-// parameter's name is taken (saying which), or if there's nothing in it.
+// Puts all of `part` into `drawing` (an undoable edit's working copy), but its page. What was on its
+// page's frame goes onto the drawing's, left where it was on a page the same; else onto a stand-in
+// (see Options::shift). Throws SketchError if a parameter's name is taken (saying which), or if
+// there's nothing in it.
 Report insert(Sketch& drawing, const Sketch& part, const Options& options);
 
 // The middle of a drawing's extent (its points; not the origin, axes or page frame).
@@ -60,8 +63,9 @@ Vec2 center(const Sketch& sketch);
 // What's chosen, as a drawing of its own: items (geometry, texts, fills, annotations, images,
 // constraints) with what they're built on, and whole sublayers and layers; the constraints, fills
 // and annotations among them, and the parameters they use. Its layers and sublayers keep their
-// names. Where it is stays as it was (constraints to the origin and axes too); no page. Throws
-// SketchError if there's nothing in it.
+// names. Where it is stays as it was (constraints to the origin and axes too). Its page comes too,
+// so what's on the page's frame can come with it (see insert: the page itself isn't brought in).
+// Throws SketchError if there's nothing in it.
 Sketch extract(const Sketch& from, const std::vector<Id>& items, const std::vector<Id>& sublayers = {},
                const std::vector<Id>& layers = {});
 

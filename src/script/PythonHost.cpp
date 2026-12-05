@@ -3136,8 +3136,9 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "Save part of the drawing as a drawing of its own (.setsq), to bring into others with Sketch.import_file: "
            "items (curves, points, texts, fills, annotations, images, constraints) with what they're built on, and "
            "whole sublayers and layers (names or handles); the constraints, fills and annotations among it and the "
-           "parameters it uses come too. It stays where it is; its layers and sublayers keep their names. No page, no "
-           "history.")
+           "parameters it uses come too. It stays where it is; its layers and sublayers keep their names. Its page "
+           "comes too, only so what's on the page's frame can (importing it doesn't change the drawing's page: "
+           "that goes onto the drawing's frame, or a construction stand-in for it). No history.")
         .def("export_dxf", [](const DocumentH&, const std::string& path, bool styles, bool construction, bool fills,
                               bool textAsOutlines, bool dimensions) {
             core::exporter::DxfOptions o;

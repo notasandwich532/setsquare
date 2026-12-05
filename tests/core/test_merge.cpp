@@ -235,3 +235,59 @@ TEST_CASE("Merge: part of a drawing as its own, with what it's built on and need
 
     CHECK_THROWS_AS(merge::extract(b.s, {}), SketchError);  // (nothing)
 }
+
+TEST_CASE("Merge: what's on the page's frame comes too (onto the drawing's, or a stand-in)", "[merge]")
+{
+    // A line from the page's bottom-left corner, its other end at the middle of its top edge.
+    Sketch s;
+    s.setPage(Page{});
+    const Id corner = s.pageCorners()[0];
+    const Id end = s.addPoint(100, 297);
+    const Id line = s.addLine(corner, end);
+    s.addConstraint(ConstraintType::Midpoint, {end, s.pageEdges()[2]});
+    REQUIRE(solve(s).ok);
+    REQUIRE(solve(s).dof == 0);
+    const Sketch part = fromJson(toJson(merge::extract(s, {line})));
+    REQUIRE(part.page());
+    Id inPart = kNoId;  // (its ids are its own)
+    for (const auto& [id, e] : part.entities()) {
+        if (e.kind() == EntityKind::Line && !part.isReference(id)) {
+            inPart = id;
+        }
+    }
+    REQUIRE(inPart != kNoId);
+
+    // Into a drawing with the same page: onto its frame.
+    Sketch same;
+    same.setPage(Page{});
+    merge::Report r = merge::insert(same, part, {});
+    CHECK(r.pageFrames == 0);
+    CHECK(r.constraints == 1);
+    CHECK(same.line(r.ids.at(inPart)).p1 == same.pageCorners()[0]);
+    CHECK(solve(same).dof == 0);
+
+    // Into one without a page: onto a fixed stand-in where its page was; as constrained as it was.
+    Sketch none;
+    r = merge::insert(none, part, {});
+    CHECK(r.pageFrames == 1);
+    CHECK(r.constraints == 1);
+    CHECK(r.curves == 1);
+    SolveResult solved = solve(none);
+    CHECK(solved.ok);
+    CHECK(solved.dof == 0);
+    CHECK(none.point(none.line(r.ids.at(inPart)).p2).x == Approx(105));  // (the middle of the top: 210 / 2)
+
+    // Moved: the stand-in comes too, level, free to be put where it's wanted.
+    Sketch moved;
+    merge::Options o;
+    o.shift = {50, 50};
+    r = merge::insert(moved, part, o);
+    CHECK(r.pageFrames == 1);
+    solved = solve(moved);
+    CHECK(solved.ok);
+    CHECK(solved.dof == 2);  // (where it goes; it's level)
+    const Line& l = moved.line(r.ids.at(inPart));
+    CHECK(moved.point(l.p1).x == Approx(50));
+    CHECK(moved.point(l.p2).x == Approx(155));
+    CHECK(moved.point(l.p2).y == Approx(347));
+}

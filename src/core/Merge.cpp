@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <functional>
 #include <optional>
 #include <set>
 
@@ -130,6 +131,7 @@ private:
     struct Frame
     {
         Id origin = kNoId, xAxis = kNoId, yAxis = kNoId;
+        std::map<Id, Id> page;  // its page's frame (corners, edges) -> what stands for it here
     };
     std::map<Id, Frame> m_frames;  // by to's layer
 
@@ -166,19 +168,22 @@ private:
             return m_from.isOrigin(id) ? f.origin : id == m_from.xAxis() ? f.xAxis : f.yAxis;
         }
         if (m_from.isPageFrame(id)) {
-            // The page's frame: the drawing's, where it's left where it was and has one.
-            if (m_moved || !m_to.page()) {
+            // The page's frame: the drawing's (left where it was, on a page the same), else what
+            // stands for it in that layer.
+            if (pageMapsDirectly()) {
+                for (size_t i = 0; i < 4; ++i) {
+                    if (m_from.pageCorners()[i] == id) {
+                        return m_to.pageCorners()[i];
+                    }
+                    if (m_from.pageEdges()[i] == id) {
+                        return m_to.pageEdges()[i];
+                    }
+                }
                 return kNoId;
             }
-            for (size_t i = 0; i < 4; ++i) {
-                if (m_from.pageCorners()[i] == id) {
-                    return m_to.pageCorners()[i];
-                }
-                if (m_from.pageEdges()[i] == id) {
-                    return m_to.pageEdges()[i];
-                }
-            }
-            return kNoId;
+            const Frame& f = frameFor(layerFor(fromSublayer));
+            const auto it = f.page.find(id);
+            return it != f.page.end() ? it->second : kNoId;
         }
         return m_made.contains(id) ? id + m_offset : kNoId;
     }
@@ -211,13 +216,19 @@ private:
         return g;
     }
 
-    // The sublayers (of from's) whose items use its origin or axes.
-    std::set<Id> usersOfReferences() const
+    // Whether what's on its page's frame goes onto the drawing's: left where it was, onto a page the
+    // same as its.
+    bool pageMapsDirectly() const
+    {
+        return !m_moved && m_from.page() && m_to.page() && m_from.page()->rect() == m_to.page()->rect();
+    }
+
+    // The sublayers (of from's) whose items use what `isReference` says (its origin and axes, or its
+    // page's frame).
+    std::set<Id> usersOfReferences(const std::function<bool(Id)>& isReference) const
     {
         std::set<Id> out;
-        auto refers = [&](const std::vector<Id>& ids) {
-            return std::ranges::any_of(ids, [&](Id r) { return m_from.isOrigin(r) || m_from.isAxis(r); });
-        };
+        auto refers = [&](const std::vector<Id>& ids) { return std::ranges::any_of(ids, isReference); };
         for (const auto& [id, e] : m_from.entities()) {
             if (!m_from.isReference(id) && kept(id) && refers(m_from.definingPoints(id))) {
                 out.insert(e.sublayer);
@@ -257,14 +268,66 @@ private:
     // are used, held together.
     void makeFrames()
     {
-        const std::set<Id> users = usersOfReferences();
+        makeOrigins();
+        makePageFrames();
+    }
+
+    // What stands for its page's frame, where it isn't the drawing's: in each layer that uses it,
+    // construction corners and edges where its page was: fixed, as a page is (left where it was);
+    // moved, held together and level (with what stands for its origin there, if anything does), to
+    // be put where it's wanted.
+    void makePageFrames()
+    {
+        if (!m_from.page() || pageMapsDirectly()) {
+            return;
+        }
+        const std::set<Id> users = usersOfReferences([&](Id r) { return m_from.isPageFrame(r); });
+        const Id active = m_to.activeSublayer();
+        for (Id sub : users) {
+            const Id layer = layerFor(sub);
+            Frame& f = m_frames[layer];
+            if (!f.page.empty()) {
+                continue;
+            }
+            m_to.setActiveSublayer(sublayerFor(sub));
+            for (Id corner : m_from.pageCorners()) {
+                const Vec2 at = moved(m_from.point(corner).x, m_from.point(corner).y);
+                const Id p = m_to.addPoint(at.x, at.y);
+                m_to.entity(p).construction = true;
+                m_to.entity(p).fixed = !m_moved;
+                f.page[corner] = p;
+            }
+            std::vector<Id> edges;
+            for (Id edge : m_from.pageEdges()) {
+                const Line& l = m_from.line(edge);
+                const Id made = m_to.addLine(f.page.at(l.p1), f.page.at(l.p2));
+                m_to.entity(made).construction = true;
+                f.page[edge] = made;
+                edges.push_back(made);
+            }
+            if (m_moved) {
+                m_to.addConstraint(ConstraintType::Horizontal, {edges.front()});
+                std::vector<Id> together = edges;
+                if (f.origin != kNoId) {
+                    together.push_back(f.origin);  // (and its axes' lines, in a group with it)
+                }
+                group::create(m_to, together);
+            }
+            ++m_report.pageFrames;
+        }
+        m_to.setActiveSublayer(active);
+    }
+
+    void makeOrigins()
+    {
+        const std::set<Id> users = usersOfReferences([&](Id r) { return m_from.isOrigin(r) || m_from.isAxis(r); });
         if (users.empty()) {
             return;
         }
         if (!m_moved) {
             m_to.ensureOrigin();
             for (Id sub : users) {
-                m_frames[layerFor(sub)] = {m_to.origin(), m_to.xAxis(), m_to.yAxis()};
+                m_frames[layerFor(sub)] = {m_to.origin(), m_to.xAxis(), m_to.yAxis(), {}};
             }
             return;
         }
@@ -895,6 +958,7 @@ Sketch extract(const Sketch& from, const std::vector<Id>& items, const std::vect
     const std::map<Id, Id> placed = placeSublayers(out, from, &keep, Into::NewLayers, {}, report, true);
     // (The new drawing's own first layer: empty, gone.)
     out.removeLayer(out.layers().back().id);
+    out.setPage(from.page());  // (its frame: for what's on it to come too)
     Copier(out, from, &keep, placed, {0, 0}, false, report).run();
     out.setDimensionDecimals(from.dimensionDecimals());
     out.setParameters(parametersUsed(from, out));

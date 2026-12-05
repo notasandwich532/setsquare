@@ -1137,8 +1137,11 @@ importer::Report Editor::importFile(const QString& path, importer::Options o, do
         if (!r.origins.empty()) {
             report.notes.push_back("what was on its origin is on a point of its own now");
         }
+        if (r.pageFrames > 0) {
+            report.notes.push_back("what was on its page's frame is on a construction frame of its own now");
+        }
         if (r.dropped > 0) {
-            report.notes.push_back(std::to_string(r.dropped) + " constraints on its page's frame left out");
+            report.notes.push_back(std::to_string(r.dropped) + " constraints it couldn't bring left out");
         }
     }
     else {

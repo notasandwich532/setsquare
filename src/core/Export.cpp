@@ -155,17 +155,43 @@ std::optional<std::vector<Edge>> loopEdges(const std::vector<Vec2>& pts, const s
         bx1 = std::max(bx1, p.x);
         by1 = std::max(by1, p.y);
     }
+    // How far a corner may be off a curve that ends there: the areas' corners are merged within a
+    // millionth of the size of the coordinates (see regions::Arrangement), so this is a little more.
+    const double corner =
+        std::max(100 * kOn, 1e-5 * std::max({std::abs(bx0), std::abs(bx1), std::abs(by0), std::abs(by1), 1.0}));
     std::vector<const curve::Path*> near;
+    std::vector<const std::array<double, 4>*> boxes;
     for (const Along& c : curves) {
         if (c.box[0] <= bx1 + kOn && c.box[2] >= bx0 - kOn && c.box[1] <= by1 + kOn && c.box[3] >= by0 - kOn) {
             near.push_back(&c.path);
+            boxes.push_back(&c.box);
+        }
+    }
+    // Them by place (a grid over the outline's box), so each point is measured only against curves
+    // whose boxes hold it: an outline of thousands of points round thousands of curves (a traced
+    // drawing) would otherwise take hours.
+    const size_t side = std::clamp<size_t>(static_cast<size_t>(std::sqrt(static_cast<double>(near.size()))), 1, 256);
+    const double cw = std::max((bx1 - bx0) / static_cast<double>(side), 1e-12);
+    const double ch = std::max((by1 - by0) / static_cast<double>(side), 1e-12);
+    auto cellX = [&](double x) { return std::min(side - 1, static_cast<size_t>(std::max(0.0, (x - bx0) / cw))); };
+    auto cellY = [&](double y) { return std::min(side - 1, static_cast<size_t>(std::max(0.0, (y - by0) / ch))); };
+    std::vector<std::vector<size_t>> grid(side * side);
+    for (size_t c = 0; c < near.size(); ++c) {
+        const std::array<double, 4>& b = *boxes[c];
+        for (size_t gx = cellX(b[0] - kOn); gx <= cellX(b[2] + kOn); ++gx) {
+            for (size_t gy = cellY(b[1] - kOn); gy <= cellY(b[3] + kOn); ++gy) {
+                grid[gx * side + gy].push_back(c);  // (in order: each cell's list stays sorted)
+            }
         }
     }
     // Which of them each point is on.
     std::vector<std::vector<size_t>> on(n);
     for (size_t i = 0; i < n; ++i) {
-        for (size_t c = 0; c < near.size(); ++c) {
-            if (near[c]->distance(pts[i]) < kOn) {
+        const Vec2 q = pts[i];
+        for (size_t c : grid[cellX(q.x) * side + cellY(q.y)]) {
+            const std::array<double, 4>& b = *boxes[c];
+            if (q.x >= b[0] - kOn && q.x <= b[2] + kOn && q.y >= b[1] - kOn && q.y <= b[3] + kOn
+                && near[c]->distance(q) < kOn) {
                 on[i].push_back(c);
             }
         }
@@ -271,6 +297,19 @@ std::optional<std::vector<Edge>> loopEdges(const std::vector<Vec2>& pts, const s
     for (size_t k = 1; k <= n; ++k) {
         const size_t j = (first + k) % n;
         std::vector<size_t> both = common(along, on[j]);
+        if (both.empty()) {
+            // It may be the corner where this curve ends, a hair off it: on it too, then.
+            for (size_t c : along) {
+                if (near[c]->distance(pts[j]) < corner) {
+                    both.push_back(c);
+                }
+            }
+            if (!both.empty()) {
+                on[j].insert(on[j].end(), both.begin(), both.end());
+                std::ranges::sort(on[j]);
+                on[j].erase(std::unique(on[j].begin(), on[j].end()), on[j].end());
+            }
+        }
         if (!both.empty()) {
             along = std::move(both);
             run.push_back(j);
@@ -279,6 +318,27 @@ std::optional<std::vector<Edge>> loopEdges(const std::vector<Vec2>& pts, const s
         add(run, along.front());
         const size_t last = run.back();
         along = common(on[last], on[j]);
+        if (along.empty()) {
+            // The corner between them a hair off one of them: the next point's curve that passes
+            // that close to it, or the corner's curve that passes that close to the next point.
+            for (size_t c : on[j]) {
+                if (near[c]->distance(pts[last]) < corner) {
+                    along.push_back(c);
+                }
+            }
+            if (along.empty()) {
+                for (size_t c : on[last]) {
+                    if (near[c]->distance(pts[j]) < corner) {
+                        along.push_back(c);
+                    }
+                }
+                if (!along.empty()) {
+                    on[j].insert(on[j].end(), along.begin(), along.end());
+                    std::ranges::sort(on[j]);
+                    on[j].erase(std::unique(on[j].begin(), on[j].end()), on[j].end());
+                }
+            }
+        }
         if (along.empty()) {
             return std::nullopt;  // a jump from one curve to another with nothing in common
         }
