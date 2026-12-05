@@ -10,6 +10,10 @@
 
 <p align="center">
   <a href="https://github.com/notasandwich532/setsquare/releases/latest"><b>Download for Windows</b></a>
+  &nbsp;·&nbsp;
+  <a href="docs/features.md"><b>Documentation</b></a>
+  &nbsp;·&nbsp;
+  <a href="docs/scripting.md"><b>Scripting</b></a>
 </p>
 
 ![Setsquare, with a bracket drawn: dimensions, constraints, a gradient fill, a hatched hub and drawing annotations](docs/screenshot.png)
