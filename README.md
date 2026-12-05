@@ -21,6 +21,8 @@ Download `Setsquare.zip` from the [latest release](https://github.com/notasandwi
 
 ## Features
 
+Every tool, with what its settings do, is described in [docs/features.md](docs/features.md).
+
 ### Sketching
 - **Shapes:** lines, points, rectangles (two-corner, three-point and centred), circles (centre, two-point, three-point, tangent to two or three curves), arcs (centre, three-point, tangent), ellipses, splines (through points, or by control points), regular polygons and five kinds of slot.
 - **Constraints:** coincident, horizontal/vertical, parallel, perpendicular, tangent, equal, ratio, midpoint, concentric, symmetric, collinear and fix.
