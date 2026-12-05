@@ -632,9 +632,19 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
         if (!l.visible) {
             j["visible"] = false;
         }
+        if (l.folder != kNoId) {
+            j["folder"] = l.folder;
+        }
         layers.push_back(std::move(j));
     }
     doc["layers"] = std::move(layers);
+    if (!sketch.folders().empty()) {
+        json folders = json::array();
+        for (const Folder& f : sketch.folders()) {
+            folders.push_back({{"id", f.id}, {"name", f.name}});
+        }
+        doc["folders"] = std::move(folders);
+    }
     doc["active_sublayer"] = sketch.activeSublayer();
     if (!sketch.images().empty()) {
         json images = json::array();
@@ -702,10 +712,15 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
             sketch.setSublayers(std::move(sublayers), doc.value("active_sublayer", Id{kNoId}));
         }
         if (doc.contains("layers")) {
+            std::vector<Folder> folders;
+            for (const json& j : doc.value("folders", json::array())) {
+                folders.push_back({j.at("id").get<Id>(), j.value("name", std::string())});
+            }
+            sketch.setFolders(std::move(folders));
             std::vector<Layer> layers;
             for (const json& j : doc.at("layers")) {
                 layers.push_back({j.at("id").get<Id>(), j.value("name", std::string()), j.value("visible", true),
-                                  j.value("active_sublayer", Id{kNoId})});
+                                  j.value("active_sublayer", Id{kNoId}), j.value("folder", Id{kNoId})});
             }
             sketch.setLayers(std::move(layers));
         }

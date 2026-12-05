@@ -4,6 +4,9 @@
 
 #include <QWidget>
 
+#include <functional>
+#include <set>
+
 class Document;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -15,7 +18,9 @@ class SketchView;
 // other sublayers of the active layer show faded, as references. Double-click a name (or F2) to
 // rename; the + button and the right-click menu add, delete, reorder, and move the selection into
 // a sublayer. Each layer also lists its reference images (Insert Image): click one to place it,
-// the eye to hide it.
+// the eye to hide it. Layers can be kept in folders (only to keep things tidy): a folder's eye
+// shows or hides all its layers; Move Up / Move Down take a layer out of its folder at its end, and
+// into a folder beside it.
 class BrowserPanel : public QWidget
 {
     Q_OBJECT
@@ -27,6 +32,7 @@ public:
     QTreeWidgetItem* rowForLayer(core::Id layer) const;
     QTreeWidgetItem* rowFor(core::Id sublayer) const;
     QTreeWidgetItem* rowForImage(core::Id image) const;
+    QTreeWidgetItem* rowForFolder(core::Id folder) const;
 
     // Actions, as the buttons and menu do them.
     void addLayer();
@@ -34,16 +40,24 @@ public:
     void deleteLayer(core::Id layer, bool ask = true);
     void deleteSublayer(core::Id sublayer, bool ask = true);
     void moveSelectionTo(core::Id sublayer);
+    void addFolder();  // with the active layer in it (if it's in none)
+    void setFolderVisible(core::Id folder, bool visible);  // all its layers
 
 private:
     void rebuild();
     void showMenu(const QPoint& at);
-    void savePart(core::Id id, bool layer);  // a layer or sublayer, as a drawing of its own (asks where)
+    // A layer, sublayer or folder (its layers), as a drawing of its own (asks where).
+    enum class Part { Layer, Sublayer, Folder };
+    void savePart(core::Id id, Part part);
     bool isLayerRow(const QTreeWidgetItem* item) const;
+    bool isFolderRow(const QTreeWidgetItem* item) const;
+    // The first row (any depth) that `match` says.
+    QTreeWidgetItem* findRow(const std::function<bool(const QTreeWidgetItem*)>& match) const;
 
     Document& m_doc;
     SketchView& m_view;
     QTreeWidget* m_tree;
     bool m_rebuilding = false;
     QString m_shownKey;  // what the tree shows (to skip needless rebuilds)
+    std::set<core::Id> m_collapsed;  // folders closed (here only: not part of the drawing)
 };

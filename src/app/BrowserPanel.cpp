@@ -16,6 +16,7 @@
 #include <QPainterPath>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 
 using core::Id;
@@ -31,6 +32,7 @@ enum Column
 constexpr int kIdRole = Qt::UserRole;
 constexpr int kIsLayerRole = Qt::UserRole + 1;
 constexpr int kIsImageRole = Qt::UserRole + 2;
+constexpr int kIsFolderRole = Qt::UserRole + 3;
 
 // Small icons drawn here: an eye (open, or shut with a slash) and the active marker (a filled dot,
 // or a ring for the others).
@@ -132,6 +134,7 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
     auto* addMenu = new QMenu(add);
     addMenu->addAction(tr("New Layer"), this, &BrowserPanel::addLayer);
     addMenu->addAction(tr("New Sublayer"), this, &BrowserPanel::addSublayer);
+    addMenu->addAction(tr("New Folder (with this layer)"), this, &BrowserPanel::addFolder);
     add->setMenu(addMenu);
     bar->addWidget(add);
     bar->addStretch();
@@ -158,6 +161,13 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
         }
         const Id id = item->data(kName, kIdRole).toUInt();
         const core::Sketch& s = m_doc.sketch();
+        if (isFolderRow(item)) {
+            if (column == kEye && s.hasFolder(id)) {
+                const std::vector<Id> in = s.layersIn(id);
+                setFolderVisible(id, std::ranges::none_of(in, [&](Id l) { return s.layer(l).visible; }));
+            }
+            return;
+        }
         if (item->data(kName, kIsImageRole).toBool()) {
             if (!s.hasImage(id)) {
                 return;
@@ -196,6 +206,15 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
         const Id id = item->data(kName, kIdRole).toUInt();
         const QString name = item->text(kName).trimmed();
         const core::Sketch& s = m_doc.sketch();
+        if (isFolderRow(item)) {
+            if (!s.hasFolder(id) || name.isEmpty() || name.toStdString() == s.folder(id).name) {
+                m_shownKey.clear();
+                rebuild();
+                return;
+            }
+            m_view.tryEdit(tr("Rename folder"), [&](Editor& ed) { ed.renameFolder(id, name); });
+            return;
+        }
         const std::string was = isLayerRow(item) ? s.layer(id).name : s.sublayer(id).name;
         if (name.isEmpty() || name.toStdString() == was) {
             m_shownKey.clear();
@@ -209,6 +228,17 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
             m_view.tryEdit(tr("Rename sublayer"), [&](Editor& ed) { ed.renameSublayer(id, name); });
         }
     });
+    // (A folder opened or closed: remembered here, for when the tree is made again.)
+    connect(m_tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* item) {
+        if (!m_rebuilding && isFolderRow(item)) {
+            m_collapsed.insert(item->data(kName, kIdRole).toUInt());
+        }
+    });
+    connect(m_tree, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) {
+        if (!m_rebuilding && isFolderRow(item)) {
+            m_collapsed.erase(item->data(kName, kIdRole).toUInt());
+        }
+    });
     rebuild();
 }
 
@@ -217,41 +247,44 @@ bool BrowserPanel::isLayerRow(const QTreeWidgetItem* item) const
     return item && item->data(kName, kIsLayerRole).toBool();
 }
 
-QTreeWidgetItem* BrowserPanel::rowForLayer(Id layer) const
+bool BrowserPanel::isFolderRow(const QTreeWidgetItem* item) const
 {
-    for (int i = 0; i < m_tree->topLevelItemCount(); ++i) {
-        if (m_tree->topLevelItem(i)->data(kName, kIdRole).toUInt() == layer) {
-            return m_tree->topLevelItem(i);
+    return item && item->data(kName, kIsFolderRole).toBool();
+}
+
+QTreeWidgetItem* BrowserPanel::findRow(const std::function<bool(const QTreeWidgetItem*)>& match) const
+{
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if (match(*it)) {
+            return *it;
         }
     }
     return nullptr;
+}
+
+QTreeWidgetItem* BrowserPanel::rowForLayer(Id layer) const
+{
+    return findRow([&](const QTreeWidgetItem* r) { return isLayerRow(r) && r->data(kName, kIdRole).toUInt() == layer; });
+}
+
+QTreeWidgetItem* BrowserPanel::rowForFolder(Id folder) const
+{
+    return findRow([&](const QTreeWidgetItem* r) { return isFolderRow(r) && r->data(kName, kIdRole).toUInt() == folder; });
 }
 
 QTreeWidgetItem* BrowserPanel::rowForImage(Id image) const
 {
-    for (int i = 0; i < m_tree->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* layer = m_tree->topLevelItem(i);
-        for (int j = 0; j < layer->childCount(); ++j) {
-            QTreeWidgetItem* row = layer->child(j);
-            if (row->data(kName, kIsImageRole).toBool() && row->data(kName, kIdRole).toUInt() == image) {
-                return row;
-            }
-        }
-    }
-    return nullptr;
+    return findRow([&](const QTreeWidgetItem* r) {
+        return r->data(kName, kIsImageRole).toBool() && r->data(kName, kIdRole).toUInt() == image;
+    });
 }
 
 QTreeWidgetItem* BrowserPanel::rowFor(Id sublayer) const
 {
-    for (int i = 0; i < m_tree->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* layer = m_tree->topLevelItem(i);
-        for (int j = 0; j < layer->childCount(); ++j) {
-            if (!layer->child(j)->data(kName, kIsImageRole).toBool() && layer->child(j)->data(kName, kIdRole).toUInt() == sublayer) {
-                return layer->child(j);
-            }
-        }
-    }
-    return nullptr;
+    return findRow([&](const QTreeWidgetItem* r) {
+        return !isLayerRow(r) && !isFolderRow(r) && !r->data(kName, kIsImageRole).toBool()
+            && r->data(kName, kIdRole).toUInt() == sublayer;
+    });
 }
 
 void BrowserPanel::rebuild()
@@ -259,8 +292,11 @@ void BrowserPanel::rebuild()
     const core::Sketch& s = m_doc.sketch();
     // Rebuilt only when the layers or sublayers change (not on every edit): just tooltips then.
     QString key = QString::number(s.activeSublayer());
+    for (const core::Folder& f : s.folders()) {
+        key += QStringLiteral("|F%1:%2").arg(f.id).arg(QString::fromStdString(f.name));
+    }
     for (const core::Layer& l : s.layers()) {
-        key += QStringLiteral("|L%1:%2:%3").arg(l.id).arg(QString::fromStdString(l.name)).arg(l.visible);
+        key += QStringLiteral("|L%1:%2:%3:%4").arg(l.id).arg(QString::fromStdString(l.name)).arg(l.visible).arg(l.folder);
         for (Id id : s.sublayersOf(l.id)) {
             const core::Sublayer& sub = s.sublayer(id);
             key += QStringLiteral("|S%1:%2:%3").arg(id).arg(QString::fromStdString(sub.name)).arg(sub.visible);
@@ -282,8 +318,30 @@ void BrowserPanel::rebuild()
     m_rebuilding = true;
     m_tree->clear();
     const Id activeLayer = s.activeLayer();
+    QTreeWidgetItem* folderRow = nullptr;
     for (const core::Layer& l : s.layers()) {
-        auto* layerRow = new QTreeWidgetItem(m_tree);
+        // A folder: a row of its own, its layers (next to each other) under it.
+        if (l.folder == core::kNoId) {
+            folderRow = nullptr;
+        }
+        else if (!folderRow || folderRow->data(kName, kIdRole).toUInt() != l.folder) {
+            const std::vector<Id> in = s.layersIn(l.folder);
+            const bool anyShown = std::ranges::any_of(in, [&](Id id) { return s.layer(id).visible; });
+            folderRow = new QTreeWidgetItem(m_tree);
+            folderRow->setData(kName, kIdRole, l.folder);
+            folderRow->setData(kName, kIsFolderRole, true);
+            folderRow->setText(kName, QString::fromStdString(s.folder(l.folder).name));
+            folderRow->setIcon(kName, icons::forName(QStringLiteral("folder")));
+            folderRow->setToolTip(kName, tr("A folder of layers: only to keep them together here (it changes nothing "
+                                            "about how they're drawn). %n layer(s)", nullptr, static_cast<int>(in.size())));
+            folderRow->setIcon(kEye, eyeIcon(anyShown));
+            folderRow->setToolTip(kEye, anyShown ? tr("Click to hide all its layers") : tr("Click to show all its layers"));
+            folderRow->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable);
+            if (!anyShown) {
+                folderRow->setForeground(kName, QColor(0xd5, 0xd9, 0xde, 110));
+            }
+        }
+        auto* layerRow = folderRow ? new QTreeWidgetItem(folderRow) : new QTreeWidgetItem(m_tree);
         const bool layerActive = l.id == activeLayer;
         layerRow->setData(kName, kIdRole, l.id);
         layerRow->setData(kName, kIsLayerRole, true);
@@ -344,6 +402,11 @@ void BrowserPanel::rebuild()
             }
         }
         layerRow->setExpanded(true);
+    }
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if (isFolderRow(*it)) {
+            (*it)->setExpanded(!m_collapsed.contains((*it)->data(kName, kIdRole).toUInt()));
+        }
     }
     m_rebuilding = false;
 }
@@ -415,19 +478,46 @@ void BrowserPanel::moveSelectionTo(Id sublayer)
     }
 }
 
-void BrowserPanel::savePart(Id id, bool layer)
+void BrowserPanel::addFolder()
 {
     const core::Sketch& s = m_doc.sketch();
-    const QString name = QString::fromStdString(layer ? s.layer(id).name : s.sublayer(id).name);
+    const Id layer = s.activeLayer();
+    if (s.layer(layer).folder != core::kNoId) {
+        emit m_view.message(tr("That layer is in a folder already (folders don't hold folders)"));
+        return;
+    }
+    m_view.tryEdit(tr("New folder"), [&](Editor& ed) { ed.addFolder(tr("Folder"), {layer}); });
+}
+
+void BrowserPanel::setFolderVisible(Id folder, bool visible)
+{
+    if (!m_doc.sketch().hasFolder(folder)) {
+        return;
+    }
+    for (Id layer : m_doc.sketch().layersIn(folder)) {
+        m_doc.setLayerVisible(layer, visible);
+    }
+}
+
+void BrowserPanel::savePart(Id id, Part part)
+{
+    const core::Sketch& s = m_doc.sketch();
+    const QString name = QString::fromStdString(part == Part::Layer      ? s.layer(id).name
+                                                : part == Part::Sublayer ? s.sublayer(id).name
+                                                                         : s.folder(id).name);
     const QString folder = m_doc.filePath().isEmpty() ? QString() : QFileInfo(m_doc.filePath()).absolutePath();
-    const QString path = QFileDialog::getSaveFileName(this, layer ? tr("Save Layer As") : tr("Save Sublayer As"),
-                                                      QDir(folder).filePath(name + QStringLiteral(".setsq")),
+    const QString title = part == Part::Layer      ? tr("Save Layer As")
+                        : part == Part::Sublayer ? tr("Save Sublayer As")
+                                                 : tr("Save Folder As");
+    const QString path = QFileDialog::getSaveFileName(this, title, QDir(folder).filePath(name + QStringLiteral(".setsq")),
                                                       tr("Setsquare drawings (*.setsq)"));
     if (path.isEmpty()) {
         return;
     }
     QString error;
-    const bool saved = layer ? m_doc.savePart(path, {}, {}, {id}, &error) : m_doc.savePart(path, {}, {id}, {}, &error);
+    const bool saved = part == Part::Layer      ? m_doc.savePart(path, {}, {}, {id}, &error)
+                     : part == Part::Sublayer ? m_doc.savePart(path, {}, {id}, {}, &error)
+                                              : m_doc.savePart(path, {}, {}, s.layersIn(id), &error);
     if (!saved) {
         QMessageBox::warning(this, tr("Save As File"), error);
     }
@@ -440,23 +530,66 @@ void BrowserPanel::showMenu(const QPoint& at)
     menu.addAction(tr("New Layer"), this, &BrowserPanel::addLayer);
     menu.addAction(tr("New Sublayer"), this, &BrowserPanel::addSublayer);
     const core::Sketch& s = m_doc.sketch();
-    if (item && isLayerRow(item)) {
+    if (item && isFolderRow(item)) {
+        const Id id = item->data(kName, kIdRole).toUInt();
+        const std::vector<Id> in = s.layersIn(id);
+        const bool anyShown = std::ranges::any_of(in, [&](Id l) { return s.layer(l).visible; });
+        const auto& all = s.layers();
+        const bool top = !in.empty() && all.front().id == in.front();
+        const bool bottom = !in.empty() && all.back().id == in.back();
+        menu.addSeparator();
+        menu.addAction(anyShown ? tr("Hide Its Layers") : tr("Show Its Layers"), this,
+                       [this, id, anyShown] { setFolderVisible(id, !anyShown); });
+        menu.addAction(tr("Rename"), this, [this, item] { m_tree->editItem(item, kName); });
+        menu.addAction(tr("Save As File..."), this, [this, id] { savePart(id, Part::Folder); });
+        menu.addSeparator();
+        menu.addAction(tr("Move Up"), this, [this, id] {
+                m_view.tryEdit(tr("Move folder"), [&](Editor& ed) { ed.stepFolder(id, -1); });
+            })->setEnabled(!top);
+        menu.addAction(tr("Move Down"), this, [this, id] {
+                m_view.tryEdit(tr("Move folder"), [&](Editor& ed) { ed.stepFolder(id, 1); });
+            })->setEnabled(!bottom);
+        menu.addSeparator();
+        menu.addAction(tr("Remove Folder (Keep Its Layers)"), this,
+                       [this, id] { m_view.tryEdit(tr("Remove folder"), [&](Editor& ed) { ed.removeFolder(id); }); });
+    }
+    else if (item && isLayerRow(item)) {
         const Id id = item->data(kName, kIdRole).toUInt();
         const auto& all = s.layers();
         const int index = static_cast<int>(std::ranges::find_if(all, [&](const core::Layer& l) { return l.id == id; }) - all.begin());
+        const Id folder = s.layer(id).folder;
         menu.addSeparator();
         menu.addAction(tr("Edit This Layer"), this, [this, id] { m_doc.setActiveLayer(id); });
         menu.addAction(s.layer(id).visible ? tr("Hide") : tr("Show"), this,
                        [this, id] { m_doc.setLayerVisible(id, !m_doc.sketch().layer(id).visible); });
         menu.addAction(tr("Rename"), this, [this, item] { m_tree->editItem(item, kName); });
-        menu.addAction(tr("Save As File..."), this, [this, id] { savePart(id, true); });
+        menu.addAction(tr("Save As File..."), this, [this, id] { savePart(id, Part::Layer); });
         menu.addSeparator();
-        menu.addAction(tr("Move Up"), this, [this, id, index] {
-                m_view.tryEdit(tr("Move layer"), [&](Editor& ed) { ed.moveLayer(id, index - 1); });
-            })->setEnabled(index > 0);
-        menu.addAction(tr("Move Down"), this, [this, id, index] {
-                m_view.tryEdit(tr("Move layer"), [&](Editor& ed) { ed.moveLayer(id, index + 1); });
-            })->setEnabled(index + 1 < static_cast<int>(all.size()));
+        // (Up and down step out of its folder at its end, and into a folder beside it.)
+        menu.addAction(tr("Move Up"), this, [this, id] {
+                m_view.tryEdit(tr("Move layer"), [&](Editor& ed) { ed.stepLayer(id, -1); });
+            })->setEnabled(index > 0 || folder != core::kNoId);
+        menu.addAction(tr("Move Down"), this, [this, id] {
+                m_view.tryEdit(tr("Move layer"), [&](Editor& ed) { ed.stepLayer(id, 1); });
+            })->setEnabled(index + 1 < static_cast<int>(all.size()) || folder != core::kNoId);
+        if (folder == core::kNoId) {
+            menu.addAction(tr("New Folder With This Layer"), this, [this, id] {
+                m_view.tryEdit(tr("New folder"), [&](Editor& ed) { ed.addFolder(tr("Folder"), {id}); });
+            });
+            QMenu* into = menu.addMenu(tr("Move Into Folder"));
+            for (const core::Folder& f : s.folders()) {
+                const Id fid = f.id;
+                into->addAction(QString::fromStdString(f.name), this, [this, id, fid] {
+                    m_view.tryEdit(tr("Move into folder"), [&](Editor& ed) { ed.setLayerFolder(id, fid); });
+                });
+            }
+            into->setEnabled(!s.folders().empty());
+        }
+        else {
+            menu.addAction(tr("Take Out of Folder"), this, [this, id] {
+                m_view.tryEdit(tr("Take out of folder"), [&](Editor& ed) { ed.setLayerFolder(id, core::kNoId); });
+            });
+        }
         menu.addSeparator();
         menu.addAction(tr("Delete"), this, [this, id] { deleteLayer(id); })->setEnabled(all.size() > 1);
     }
@@ -490,7 +623,7 @@ void BrowserPanel::showMenu(const QPoint& at)
         menu.addAction(tr("Rename"), this, [this, item] { m_tree->editItem(item, kName); });
         menu.addAction(tr("Move Selection Here"), this, [this, id] { moveSelectionTo(id); })
             ->setEnabled(!m_view.selection().empty());
-        menu.addAction(tr("Save As File..."), this, [this, id] { savePart(id, false); });
+        menu.addAction(tr("Save As File..."), this, [this, id] { savePart(id, Part::Sublayer); });
         menu.addSeparator();
         menu.addAction(tr("Move Up"), this, [this, id, index] {
                 m_view.tryEdit(tr("Move sublayer"), [&](Editor& ed) { ed.moveSublayer(id, index - 1); });

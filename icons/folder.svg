@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1"
+     width="24" height="24" viewBox="0 0 24 24">
+  <!-- Setsquare icon -->
+  <g id="layer1" inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <g id="layer1-fills" inkscape:label="Fills">
+      <path d="M2.5,19.5 L21.5,19.5 L21.5,7.5 L11.5,7.5 L9.5,4.5 L2.5,4.5 L2.5,19.5 Z" fill="#d5d9de" fill-rule="evenodd" stroke="none"/>
+    </g>
+    <g id="layer1-sublayer1" inkscape:label="Sublayer 1">
+      <line x1="2.5" y1="19.5" x2="21.5" y2="19.5" fill="none" stroke="#d5d9de" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="21.5" y1="19.5" x2="21.5" y2="7.5" fill="none" stroke="#d5d9de" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="21.5" y1="7.5" x2="11.5" y2="7.5" fill="none" stroke="#d5d9de" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="11.5" y1="7.5" x2="9.5" y2="4.5" fill="none" stroke="#d5d9de" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="9.5" y1="4.5" x2="2.5" y2="4.5" fill="none" stroke="#d5d9de" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="2.5" y1="4.5" x2="2.5" y2="19.5" fill="none" stroke="#d5d9de" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

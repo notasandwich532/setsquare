@@ -233,3 +233,56 @@ TEST_CASE("Another layer's trouble doesn't block edits here", "[layers]")
     CHECK(error.isEmpty());
     CHECK(std::abs(f.sketch().circle(circle).radius - 8.0) < 1e-9);
 }
+
+TEST_CASE("Browser: folders of layers; their eye hides them all; renamed in place; Move Up/Down step in and out", "[layers][folders]")
+{
+    Fixture f;
+    QTreeWidget* tree = f.browser.findChild<QTreeWidget*>("browser");
+    REQUIRE(tree);
+    const Id bottom = f.sketch().activeLayer();
+    f.browser.addLayer();
+    const Id middle = f.sketch().activeLayer();
+    f.browser.addLayer();
+    const Id top = f.sketch().activeLayer();
+    f.doc.setActiveLayer(middle);
+    f.browser.addFolder();  // (with the layer being edited)
+    REQUIRE(f.sketch().folders().size() == 1);
+    const Id folder = f.sketch().folders().front().id;
+
+    // Its row, at the top level, with its layer under it.
+    QTreeWidgetItem* row = f.browser.rowForFolder(folder);
+    REQUIRE(row);
+    CHECK(tree->topLevelItemCount() == 3);
+    CHECK(tree->topLevelItem(1) == row);
+    CHECK(f.browser.rowForLayer(middle)->parent() == row);
+    CHECK(f.browser.rowForLayer(top)->parent() == nullptr);
+
+    // The bottom layer up: into the folder; up again: past the middle one, in it still.
+    REQUIRE(f.view.tryEdit("Move layer", [&](Editor& ed) { ed.stepLayer(bottom, -1); }));
+    CHECK(f.sketch().layersIn(folder) == std::vector<Id>{middle, bottom});
+    CHECK(f.browser.rowForFolder(folder)->childCount() == 2);
+
+    // Its eye: all its layers hidden, then shown (the one outside it as it was).
+    emit tree->itemClicked(f.browser.rowForFolder(folder), 1);
+    CHECK_FALSE(f.sketch().layer(middle).visible);
+    CHECK_FALSE(f.sketch().layer(bottom).visible);
+    CHECK(f.sketch().layer(top).visible);
+    emit tree->itemClicked(f.browser.rowForFolder(folder), 1);
+    CHECK(f.sketch().layer(middle).visible);
+    CHECK(f.sketch().layer(bottom).visible);
+
+    f.browser.resize(280, 260);
+    saveSnapshot(f.browser, QStringLiteral(" (browser)"));
+
+    // Renamed in place; undone, as it was.
+    f.browser.rowForFolder(folder)->setText(0, QStringLiteral("Parts"));
+    CHECK(f.sketch().folder(folder).name == "Parts");
+    CHECK(f.doc.history().last() == QStringLiteral("s.rename_folder(\"Folder\", \"Parts\")"));
+    f.doc.undo();
+    CHECK(f.sketch().folder(folder).name == "Folder");
+
+    // Closed, it stays closed when the tree is made again.
+    f.browser.rowForFolder(folder)->setExpanded(false);
+    f.browser.addLayer();
+    CHECK_FALSE(f.browser.rowForFolder(folder)->isExpanded());
+}

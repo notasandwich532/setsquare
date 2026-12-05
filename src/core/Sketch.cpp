@@ -392,9 +392,228 @@ void Sketch::moveLayer(Id id, size_t index)
     if (it == m_layers.end()) {
         throw SketchError("unknown layer " + std::to_string(id));
     }
-    const Layer moved = *it;
+    Layer moved = *it;
     m_layers.erase(it);
-    m_layers.insert(m_layers.begin() + static_cast<std::ptrdiff_t>(std::min(index, m_layers.size())), moved);
+    const size_t at = std::min(index, m_layers.size());
+    // Its folder where it lands: one it's inside now, or its own if it's still beside it; else none.
+    const Id above = at > 0 ? m_layers[at - 1].folder : kNoId;
+    const Id below = at < m_layers.size() ? m_layers[at].folder : kNoId;
+    if (above != kNoId && above == below) {
+        moved.folder = above;
+    }
+    else if (moved.folder != above && moved.folder != below) {
+        moved.folder = kNoId;
+    }
+    m_layers.insert(m_layers.begin() + static_cast<std::ptrdiff_t>(at), moved);
+    tidyFolders();
+}
+
+size_t Sketch::layerIndex(Id id) const
+{
+    const auto it = std::ranges::find_if(m_layers, [&](const Layer& l) { return l.id == id; });
+    if (it == m_layers.end()) {
+        throw SketchError("unknown layer " + std::to_string(id));
+    }
+    return static_cast<size_t>(it - m_layers.begin());
+}
+
+bool Sketch::hasFolder(Id id) const
+{
+    return std::ranges::any_of(m_folders, [&](const Folder& f) { return f.id == id; });
+}
+
+const Folder& Sketch::folder(Id id) const
+{
+    for (const Folder& f : m_folders) {
+        if (f.id == id) {
+            return f;
+        }
+    }
+    throw SketchError("unknown folder " + std::to_string(id));
+}
+
+std::vector<Id> Sketch::layersIn(Id folderId) const
+{
+    std::vector<Id> out;
+    for (const Layer& l : m_layers) {
+        if (folderId != kNoId && l.folder == folderId) {
+            out.push_back(l.id);
+        }
+    }
+    return out;
+}
+
+Id Sketch::addFolder(const std::string& name, const std::vector<Id>& layers)
+{
+    if (layers.empty()) {
+        throw SketchError("a folder needs a layer");
+    }
+    std::vector<size_t> at;
+    for (Id id : layers) {
+        at.push_back(layerIndex(id));
+        if (m_layers[at.back()].folder != kNoId) {
+            throw SketchError("layer " + m_layers[at.back()].name + " is in a folder already");
+        }
+    }
+    std::ranges::sort(at);
+    for (size_t k = 1; k < at.size(); ++k) {
+        if (at[k] != at[k - 1] + 1) {
+            throw SketchError("a folder's layers must be next to each other");
+        }
+    }
+    Id id = 1;
+    for (const Folder& f : m_folders) {
+        id = std::max(id, f.id + 1);
+    }
+    m_folders.push_back({id, name});
+    for (size_t i : at) {
+        m_layers[i].folder = id;
+    }
+    return id;
+}
+
+void Sketch::renameFolder(Id id, const std::string& name)
+{
+    for (Folder& f : m_folders) {
+        if (f.id == id) {
+            f.name = name;
+            return;
+        }
+    }
+    throw SketchError("unknown folder " + std::to_string(id));
+}
+
+void Sketch::removeFolder(Id id)
+{
+    folder(id);
+    for (Layer& l : m_layers) {
+        if (l.folder == id) {
+            l.folder = kNoId;
+        }
+    }
+    std::erase_if(m_folders, [&](const Folder& f) { return f.id == id; });
+}
+
+void Sketch::setLayerFolder(Id layerId, Id folderId)
+{
+    size_t i = layerIndex(layerId);
+    const Id was = m_layers[i].folder;
+    if (was == folderId) {
+        return;
+    }
+    if (folderId != kNoId) {
+        folder(folderId);
+    }
+    if (was != kNoId) {
+        // Out: from either end as it is; from the middle, to just after the folder.
+        const std::vector<Id> run = layersIn(was);
+        if (run.front() != layerId && run.back() != layerId) {
+            Layer l = m_layers[i];
+            m_layers.erase(m_layers.begin() + static_cast<std::ptrdiff_t>(i));
+            i = layerIndex(run.back()) + 1;
+            m_layers.insert(m_layers.begin() + static_cast<std::ptrdiff_t>(i), l);
+        }
+        m_layers[i].folder = kNoId;
+    }
+    if (folderId != kNoId) {
+        // In: beside it as it is; else to just after it.
+        const std::vector<Id> run = layersIn(folderId);
+        const size_t a = layerIndex(run.front()), b = layerIndex(run.back());
+        if (i + 1 != a && i != b + 1) {
+            Layer l = m_layers[i];
+            m_layers.erase(m_layers.begin() + static_cast<std::ptrdiff_t>(i));
+            i = layerIndex(run.back()) + 1;
+            m_layers.insert(m_layers.begin() + static_cast<std::ptrdiff_t>(i), l);
+        }
+        m_layers[i].folder = folderId;
+    }
+    tidyFolders();
+}
+
+bool Sketch::stepLayer(Id layerId, int direction)
+{
+    const size_t i = layerIndex(layerId);
+    const std::ptrdiff_t j = static_cast<std::ptrdiff_t>(i) + (direction < 0 ? -1 : 1);
+    const bool inside = j >= 0 && j < static_cast<std::ptrdiff_t>(m_layers.size());
+    Layer& l = m_layers[i];
+    if (l.folder != kNoId) {
+        if (!inside || m_layers[static_cast<size_t>(j)].folder != l.folder) {
+            l.folder = kNoId;  // (out of its folder, where it is)
+            tidyFolders();
+            return true;
+        }
+    }
+    else if (!inside) {
+        return false;
+    }
+    else if (m_layers[static_cast<size_t>(j)].folder != kNoId) {
+        l.folder = m_layers[static_cast<size_t>(j)].folder;  // (into the folder beside it)
+        return true;
+    }
+    std::swap(m_layers[i], m_layers[static_cast<size_t>(j)]);
+    return true;
+}
+
+bool Sketch::stepFolder(Id folderId, int direction)
+{
+    const std::vector<Id> run = layersIn(folderId);
+    if (run.empty()) {
+        return false;
+    }
+    const size_t a = layerIndex(run.front()), b = layerIndex(run.back());
+    auto begin = m_layers.begin();
+    if (direction < 0) {
+        if (a == 0) {
+            return false;
+        }
+        // Past the layer above, or the whole folder it's in.
+        size_t c = a - 1;
+        const Id other = m_layers[c].folder;
+        while (other != kNoId && c > 0 && m_layers[c - 1].folder == other) {
+            --c;
+        }
+        std::rotate(begin + static_cast<std::ptrdiff_t>(c), begin + static_cast<std::ptrdiff_t>(a),
+                    begin + static_cast<std::ptrdiff_t>(b + 1));
+        return true;
+    }
+    if (b + 1 >= m_layers.size()) {
+        return false;
+    }
+    size_t c = b + 1;
+    const Id other = m_layers[c].folder;
+    while (other != kNoId && c + 1 < m_layers.size() && m_layers[c + 1].folder == other) {
+        ++c;
+    }
+    std::rotate(begin + static_cast<std::ptrdiff_t>(a), begin + static_cast<std::ptrdiff_t>(b + 1),
+                begin + static_cast<std::ptrdiff_t>(c + 1));
+    return true;
+}
+
+void Sketch::setFolders(std::vector<Folder> folders)
+{
+    m_folders = std::move(folders);  // (tidied with the layers: see setLayers)
+}
+
+void Sketch::tidyFolders()
+{
+    for (Layer& l : m_layers) {
+        if (l.folder != kNoId && !hasFolder(l.folder)) {
+            l.folder = kNoId;
+        }
+    }
+    // Each folder's layers one run: the first; any after it apart leave the folder.
+    std::set<Id> seen;
+    Id previous = kNoId;
+    for (Layer& l : m_layers) {
+        if (l.folder != kNoId && l.folder != previous && seen.contains(l.folder)) {
+            l.folder = kNoId;
+        }
+        if (l.folder != kNoId) {
+            seen.insert(l.folder);
+        }
+        previous = l.folder;
+    }
+    std::erase_if(m_folders, [&](const Folder& f) { return !seen.contains(f.id); });
 }
 
 void Sketch::removeLayer(Id id)
@@ -437,6 +656,7 @@ void Sketch::removeLayer(Id id)
     std::erase_if(m_images, [&](const auto& kv) { return kv.second.layer == id; });
     std::erase_if(m_sublayers, [&](const Sublayer& l) { return l.id == last; });
     m_layers.erase(m_layers.begin() + static_cast<std::ptrdiff_t>(at));
+    tidyFolders();
     if (wasActive) {
         setActiveLayer(m_layers[std::min(at, m_layers.size() - 1)].id);
     }
@@ -495,6 +715,7 @@ void Sketch::setLayers(std::vector<Layer> layers)
             throw SketchError("sublayer " + s.name + " is in an unknown layer");
         }
     }
+    tidyFolders();
     if (hasSublayer(m_activeSublayer)) {
         setActiveSublayer(m_activeSublayer);
     }

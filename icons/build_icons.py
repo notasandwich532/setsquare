@@ -1148,6 +1148,15 @@ def icon_image():
     return finish("image")
 
 
+def icon_folder():
+    """A folder: its body, a tab on its back, filled grey."""
+    start()
+    polygon_through([(2.5, 4.5), (21.5, 4.5), (21.5, 16.5), (11.5, 16.5), (9.5, 19.5), (2.5, 19.5)], GREY, width=2)
+    s.solve()
+    s.fill(at=(12, 10), color=GREY)
+    return finish("folder")
+
+
 def icon_eyedropper():
     """A pipette, a drop of paint at its tip."""
     start()
@@ -1251,7 +1260,7 @@ ICONS.update({
               icon_slot_overall, icon_slot_center_point, icon_arc_slot, icon_arc_slot_3point, icon_trim,
               icon_trim_construction, icon_extend, icon_break, icon_fillet, icon_chamfer_equal, icon_chamfer_2distances,
               icon_chamfer_angle, icon_move, icon_scale, icon_mirror, icon_rectangular_pattern, icon_circular_pattern,
-              icon_offset, icon_divide, icon_stroke_brush, icon_fill, icon_gradient, icon_hatch, icon_reset_fill, icon_image, icon_eyedropper, icon_presentation, icon_measure, icon_annotate]
+              icon_offset, icon_divide, icon_stroke_brush, icon_fill, icon_gradient, icon_hatch, icon_reset_fill, icon_image, icon_folder, icon_eyedropper, icon_presentation, icon_measure, icon_annotate]
 })
 
 wanted = sys.argv[1:] or list(ICONS)

@@ -131,6 +131,15 @@ struct Layer
     std::string name;
     bool visible = true;
     Id activeSublayer = kNoId;  // the sublayer last edited in it
+    Id folder = kNoId;          // the folder it's shown in (none: on its own)
+};
+
+// Layers next to each other in the order, shown together in the Browser under a name. Only to keep
+// things tidy: it changes nothing about how they're drawn or solved. Folders don't hold folders.
+struct Folder
+{
+    Id id = kNoId;  // its own id space
+    std::string name;
 };
 
 // Where the sketch origin is on the page.
@@ -648,8 +657,30 @@ public:
     // kNoId for the origin and axes (which belong to every layer) and anything unknown.
     Id layerOf(Id item) const;
     Id layerOfSublayer(Id sublayer) const;
-    // Loading: replaces the list (sublayers must already name these layers).
+    // Loading: replaces the list (sublayers must already name these layers; folders, these folders).
     void setLayers(std::vector<Layer> layers);
+
+    // --- folders ---
+    // A folder's layers are always next to each other in the order. Whatever changes the order
+    // keeps them so: a layer moved into the middle of a folder's layers joins it, one moved away
+    // from them leaves it; a folder left with no layers goes.
+    const std::vector<Folder>& folders() const { return m_folders; }
+    bool hasFolder(Id id) const;
+    const Folder& folder(Id id) const;
+    std::vector<Id> layersIn(Id folder) const;  // in order
+    // A folder of these layers (next to each other, in no folder yet); throws SketchError otherwise.
+    Id addFolder(const std::string& name, const std::vector<Id>& layers);
+    void renameFolder(Id id, const std::string& name);
+    void removeFolder(Id id);  // its layers stay, on their own
+    // Into a folder (moved to just after its layers, unless already beside them), or out of one
+    // (kNoId; from the middle of it: moved to just after it).
+    void setLayerFolder(Id layer, Id folder);
+    // One place up (-1) or down (+1), as the Browser's Move Up/Down: at the end of its folder, out
+    // of it; beside a folder, into it; else past the layer beside it. False if it can't go further.
+    bool stepLayer(Id layer, int direction);
+    // A folder's layers one place up or down together, past the layer or folder beside them.
+    bool stepFolder(Id folder, int direction);
+    void setFolders(std::vector<Folder> folders);  // loading (then setLayers, which tidies them)
 
     // --- page ---
     const std::optional<Page>& page() const { return m_page; }
@@ -774,6 +805,9 @@ private:
     std::vector<Sublayer> m_sublayers{{1, "Sublayer 1", true, 1}};
     Id m_activeSublayer = 1;
     std::vector<Layer> m_layers{{1, "Layer 1", true, 1}};
+    std::vector<Folder> m_folders;
+    void tidyFolders();  // each folder's layers one run (the first, if not); empty folders gone
+    size_t layerIndex(Id layer) const;
     std::optional<Page> m_page;
     Id m_nextId = 1;
     Id m_origin = kNoId;

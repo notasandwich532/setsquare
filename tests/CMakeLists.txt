@@ -14,6 +14,7 @@ add_executable(core_tests
     core/test_export.cpp
     core/test_parameters.cpp
     core/test_features.cpp
+    core/test_folders.cpp
     core/test_geometry.cpp
     core/test_measure.cpp
     core/test_merge.cpp

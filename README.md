@@ -46,7 +46,7 @@ Download `Setsquare.zip` from the [latest release](https://github.com/notasandwi
 - **Presentation view** to see the drawing as it will be exported, without the sketching aids.
 
 ### Organising
-- **Layers and sublayers.** Geometry can be projected from one layer into another and stays linked.
+- **Layers and sublayers,** with folders to keep layers together. Geometry can be projected from one layer into another and stays linked.
 - **Reference images** to trace over, scaled to real size with Calibrate.
 - **Page setup:** paper size, orientation and colour.
 
@@ -58,7 +58,7 @@ Download `Setsquare.zip` from the [latest release](https://github.com/notasandwi
 - **Autosave and crash recovery:** unsaved work is copied aside every minute and offered back if the app closes unexpectedly.
 - **Open Recent** for the last ten drawings, and .setsq files open with a double-click.
 - **Import** SVG and DXF drawings, keeping their curves, strokes, fills and layers (and an SVG's page, if you like).
-- **Parts:** save a selection, sublayer or layer as a drawing of its own, and import Setsquare drawings into others with everything they have: constraints, dimensions, patterns, fills, text, annotations, layers and parameters.
+- **Parts:** save a selection, sublayer or layer as a drawing of its own, and import Setsquare drawings into others with everything they have: constraints, dimensions, patterns, fills, text, annotations, layers and parameters (more than one layer: in a folder of their own).
 - **Export** SVG, DXF (exact curves, for CAD and CAM, on your layers), PDF (true size, with real text), and PNG or JPG at any resolution.
 
 ### Python scripting

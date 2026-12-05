@@ -141,6 +141,11 @@ struct LayerH
     Id id = kNoId;
 };
 
+struct FolderH
+{
+    Id id = kNoId;
+};
+
 const core::Entity& entity(Id id)
 {
     if (!sketch().hasEntity(id)) {
@@ -424,6 +429,25 @@ Id layerArg(py::handle h)
         }
     }
     throw py::value_error("no layer called '" + name + "'");
+}
+
+// A folder argument: a Folder handle, or a name.
+Id folderArg(py::handle h)
+{
+    if (py::isinstance<FolderH>(h)) {
+        const Id id = h.cast<FolderH&>().id;
+        if (!sketch().hasFolder(id)) {
+            throw py::value_error("that folder no longer exists");
+        }
+        return id;
+    }
+    const std::string name = h.cast<std::string>();
+    for (const core::Folder& f : sketch().folders()) {
+        if (f.name == name) {
+            return f.id;
+        }
+    }
+    throw py::value_error("no folder called '" + name + "'");
 }
 
 template<typename F>
@@ -899,6 +923,46 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         })
         .def_property_readonly("layer", [](const SublayerH& l) { return LayerH{sketch().sublayer(l.id).layer}; });
 
+    py::class_<FolderH>(m, "Folder",
+                        "Layers next to each other, shown together in the Browser under a name (see "
+                        "Sketch.add_folder). Only to keep things tidy. Set name/visible to change.")
+        .def_property(
+            "name", [](const FolderH& f) { return sketch().folder(folderArg(py::cast(f))).name; },
+            [](const FolderH& f, const std::string& name) {
+                const Id id = folderArg(py::cast(f));
+                editReturningId("Rename folder", [&](Editor& ed) {
+                    ed.renameFolder(id, QString::fromStdString(name));
+                    return id;
+                });
+            })
+        .def_property_readonly("layers", [](const FolderH& f) {
+            py::list out;
+            for (Id id : sketch().layersIn(folderArg(py::cast(f)))) {
+                out.append(LayerH{id});
+            }
+            return out;
+        }, "Its layers, in order.")
+        .def_property(
+            "visible",
+            [](const FolderH& f) {
+                const std::vector<Id> in = sketch().layersIn(folderArg(py::cast(f)));
+                return std::ranges::any_of(in, [](Id l) { return sketch().layer(l).visible; });
+            },
+            [](const FolderH& f, bool visible) {
+                Call call;
+                for (Id l : sketch().layersIn(folderArg(py::cast(f)))) {
+                    call.target().setLayerVisible(l, visible);
+                }
+            },
+            "Whether any of its layers is shown; set: all of them shown or hidden.")
+        .def_property_readonly("exists", [](const FolderH& f) { return sketch().hasFolder(f.id); })
+        .def("__eq__", [](const FolderH& a, py::handle b) { return py::isinstance<FolderH>(b) && a.id == b.cast<FolderH&>().id; })
+        .def("__hash__", [](const FolderH& f) { return py::hash(py::int_(f.id)); })
+        .def("__repr__", [](const FolderH& f) {
+            return sketch().hasFolder(f.id) ? "<Folder '" + sketch().folder(f.id).name + "'>"
+                                            : "<Folder " + std::to_string(f.id) + " (deleted)>";
+        });
+
     py::class_<LayerH>(m, "Layer",
                        "A sketch of its own, drawn over the layers after it in Sketch.layers (the first is on top). "
                        "Its geometry can't refer to other layers' except through projections (Sketch.project). "
@@ -919,6 +983,10 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 call.target().setLayerVisible(layerArg(py::cast(l)), visible);
             })
         .def_property_readonly("active", [](const LayerH& l) { return sketch().activeLayer() == l.id; })
+        .def_property_readonly("folder", [](const LayerH& l) -> py::object {
+            const Id f = sketch().layer(l.id).folder;
+            return f == kNoId ? py::none() : py::cast(FolderH{f});
+        }, "The folder it's shown in, or None (see Sketch.set_layer_folder).")
         .def_property_readonly("sublayers", [](const LayerH& l) {
             py::list out;
             for (Id id : sketch().sublayersOf(l.id)) {
@@ -2566,6 +2634,71 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             });
         }, py::arg("layer"), "Delete a layer and everything in it (not the last one). Projections of its "
                              "geometry elsewhere stay, unlinked.")
+        .def_property_readonly("folders", [](const SketchH&) {
+            py::list out;
+            for (const core::Folder& f : sketch().folders()) {
+                out.append(FolderH{f.id});
+            }
+            return out;
+        }, "Folders of layers, in the order they come (see add_folder).")
+        .def("add_folder", [](const SketchH&, const std::string& name, py::handle layers) {
+            std::vector<Id> ids;
+            for (py::handle h : layers.cast<py::sequence>()) {
+                ids.push_back(layerArg(h));
+            }
+            const Id id = editReturningId("New folder", [&](Editor& ed) {
+                return ed.addFolder(QString::fromStdString(name), ids);
+            });
+            return FolderH{id};
+        }, py::arg("name"), py::arg("layers"),
+           "A folder of layers: shown together in the Browser, only to keep things tidy (how they're drawn and "
+           "solved doesn't change). Its layers must be next to each other and in no folder; they stay so: a layer "
+           "moved into the middle of a folder joins it, one moved away leaves it. Folders don't hold folders.")
+        .def("rename_folder", [](const SketchH&, py::handle which, const std::string& name) {
+            const Id id = folderArg(which);
+            editReturningId("Rename folder", [&](Editor& ed) {
+                ed.renameFolder(id, QString::fromStdString(name));
+                return id;
+            });
+        }, py::arg("folder"), py::arg("name"))
+        .def("delete_folder", [](const SketchH&, py::handle which) {
+            const Id id = folderArg(which);
+            editReturningId("Delete folder", [&](Editor& ed) {
+                ed.removeFolder(id);
+                return kNoId;
+            });
+        }, py::arg("folder"), "Take a folder away; its layers stay, on their own.")
+        .def("set_layer_folder", [](const SketchH&, py::handle layer, py::object folder) {
+            const Id l = layerArg(layer);
+            const Id f = folder.is_none() ? kNoId : folderArg(folder);
+            editReturningId("Layer folder", [&](Editor& ed) {
+                ed.setLayerFolder(l, f);
+                return l;
+            });
+        }, py::arg("layer"), py::arg("folder"),
+           "Put a layer in a folder (moved to just after its layers, unless beside them already), or None: out of "
+           "its folder (from the middle of it: moved to just after it).")
+        .def("step_layer", [](const SketchH&, py::handle which, int direction) {
+            const Id id = layerArg(which);
+            bool moved = false;
+            editReturningId("Move layer", [&](Editor& ed) {
+                moved = ed.stepLayer(id, direction);
+                return id;
+            });
+            return moved;
+        }, py::arg("layer"), py::arg("direction"),
+           "One place up (-1) or down (1), as the Browser's Move Up / Move Down: at the end of its folder, out of "
+           "it; beside a folder, into it; else past the layer beside it. False if it can't go further.")
+        .def("step_folder", [](const SketchH&, py::handle which, int direction) {
+            const Id id = folderArg(which);
+            bool moved = false;
+            editReturningId("Move folder", [&](Editor& ed) {
+                moved = ed.stepFolder(id, direction);
+                return kNoId;
+            });
+            return moved;
+        }, py::arg("folder"), py::arg("direction"),
+           "A folder's layers one place up (-1) or down (1) together, past the layer or folder beside them.")
         .def("move_layer", [](const SketchH&, py::handle which, int index) {
             const Id id = layerArg(which);
             editReturningId("Move layer", [&](Editor& ed) {

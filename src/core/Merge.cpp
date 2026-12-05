@@ -627,6 +627,7 @@ std::map<Id, Id> placeSublayers(Sketch& to, const Sketch& from, const std::set<I
         case Into::NewLayers: {
             // Bottom first: each new one goes on top.
             Id top = kNoId;
+            std::map<Id, Id> madeLayers;  // from's -> to's
             for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
                 const Layer& l = from.layer(*it);
                 std::vector<Id> subs;
@@ -654,7 +655,30 @@ std::map<Id, Id> placeSublayers(Sketch& to, const Sketch& from, const std::set<I
                     report.sublayers.push_back(made);
                 }
                 to.setLayerVisible(layer, l.visible);
+                madeLayers[l.id] = layer;
                 top = layer;
+            }
+            std::ranges::reverse(report.layers);  // (top first)
+            if (exactNames) {
+                // (Saving part of a drawing: its folders, as far as they come.)
+                for (const Folder& f : from.folders()) {
+                    std::vector<Id> in;
+                    for (Id layer : from.layersIn(f.id)) {
+                        if (madeLayers.contains(layer)) {
+                            in.push_back(madeLayers.at(layer));
+                        }
+                    }
+                    if (!in.empty()) {
+                        to.addFolder(f.name, in);
+                    }
+                }
+            }
+            else if (report.layers.size() > 1) {
+                std::set<std::string> folders;
+                for (const Folder& f : to.folders()) {
+                    folders.insert(lower(f.name));
+                }
+                report.folder = to.addFolder(unique(name.empty() ? std::string("Imported") : name, folders), report.layers);
             }
             to.setActiveLayer(top);
             // (Its layers' own sublayer last edited, if it came: else the first.)

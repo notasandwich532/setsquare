@@ -20,7 +20,9 @@ enum class Into
 {
     Sublayer,      // all into the active sublayer (its annotations: the active layer's own sublayer for them)
     NewSublayers,  // each of its sublayers a new one in the active layer
-    NewLayers,     // each of its layers a new layer on top (in its order), with its sublayers
+    NewLayers,     // each of its layers a new layer on top (in its order), with its sublayers; more
+                   // than one, in a folder of their own (named `name`; its own folders not kept:
+                   // folders don't hold folders)
 };
 
 struct Options
@@ -37,7 +39,8 @@ struct Options
 struct Report
 {
     std::map<Id, Id> ids;      // the inserted drawing's ids -> the new ones
-    std::vector<Id> layers;     // made
+    std::vector<Id> layers;     // made (top first)
+    Id folder = kNoId;          // made for them: more than one layer, new layers
     std::vector<Id> sublayers;  // made (or used)
     std::vector<Id> origins;    // points made to stand for its origin
     int curves = 0, constraints = 0, fills = 0, texts = 0, images = 0, annotations = 0, parameters = 0;

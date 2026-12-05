@@ -291,6 +291,17 @@ top = s.add_layer("Top")          # on top, with one sublayer; becomes active
 top.name = "Detail"  top.visible = False  top.active  top.sublayers  top.fills
 s.rename_layer("Detail", "Top")   s.show_layer("Top", False)   s.move_layer("Top", 1)
 s.delete_layer("Top")             # and everything in it (not the last one)
+# Folders: layers next to each other, shown together in the Browser (only to keep things tidy;
+# they don't change how anything is drawn or solved, and don't hold folders). A folder's layers
+# stay next to each other: a layer moved into the middle of one joins it, one moved away leaves.
+f = s.add_folder("Parts", ["Bracket", "Bolts"])   # layers next to each other, in no folder
+f.name  f.layers  f.visible = False                  # all its layers hidden (shown: any is)
+top.folder                                        # its folder, or None
+s.step_layer("Top", -1)           # as Move Up (1: Down): out of its folder at its end, into one beside it
+s.step_folder(f, 1)               # the folder past the layer or folder below it
+s.set_layer_folder("Top", f)      # into it (to just after its layers); None: out of its folder
+s.rename_folder(f, "Kit")  s.delete_folder("Kit")    # its layers stay
+s.folders
 copies = s.project([l13, c14])    # into the active layer; points they share are projected once
 k.projected  k.linked  k.source   # a copy, whether it still follows, its original
 s.break_link([copy])              # ordinary geometry again
@@ -344,7 +355,8 @@ already used in the drawing.
 doc.save_part(path, items=[l1, c4])              # what it's built on, and the constraints, fills and
 doc.save_part(path, sublayers=["Holes"])         #   annotations among it, and the parameters it uses
 doc.save_part(path, layers=["Bracket"])          # (it stays where it is; layers keep their names)
-s.import_file("part.setsq", into="new_layer")    # its layers as they are ("new_sublayer", "sublayer")
+s.import_file("part.setsq", into="new_layer")    # its layers as they are (more than one: in a folder
+                                                 #   named after the file); "new_sublayer", "sublayer"
 s.import_file("part.setsq", placement="center", at=(100, 50))
 #   moved: what was on its origin (and axes) is on a point of its own (and level/upright lines
 #   through it), free to be put where it's wanted

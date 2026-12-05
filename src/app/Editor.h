@@ -139,6 +139,15 @@ public:
     void moveLayer(core::Id layer, int index);
     static QString uniqueLayerName(const core::Sketch& sketch, const QString& wanted, core::Id except = core::kNoId);
     static QString layerName(const core::Sketch& sketch, core::Id layer);  // as a Python string
+    // Folders of layers (see core::Folder): names kept apart, as layers' are.
+    static QString uniqueFolderName(const core::Sketch& sketch, const QString& wanted, core::Id except = core::kNoId);
+    static QString folderName(const core::Sketch& sketch, core::Id folder);  // as a Python string
+    core::Id addFolder(const QString& name, const std::vector<core::Id>& layers);
+    void renameFolder(core::Id folder, const QString& name);
+    void removeFolder(core::Id folder);  // its layers stay
+    void setLayerFolder(core::Id layer, core::Id folder);  // kNoId: out of its folder
+    bool stepLayer(core::Id layer, int direction);    // see Sketch::stepLayer (nothing logged if it can't)
+    bool stepFolder(core::Id folder, int direction);
     // Projects geometry from other layers into the active one (see Sketch::project); returns the
     // copies, in order.
     std::vector<core::Id> project(const std::vector<core::Id>& sources);

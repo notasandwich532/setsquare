@@ -988,6 +988,82 @@ void Editor::moveLayer(Id layer, int index)
     log(QStringLiteral("s.move_layer(%1, %2)").arg(layerName(m_sketch, layer)).arg(index));
 }
 
+QString Editor::uniqueFolderName(const core::Sketch& s, const QString& wanted, Id except)
+{
+    auto taken = [&](const QString& name) {
+        return std::ranges::any_of(s.folders(), [&](const core::Folder& f) {
+            return f.id != except && QString::fromStdString(f.name) == name;
+        });
+    };
+    const QString base = wanted.trimmed().isEmpty() ? QStringLiteral("Folder") : wanted.trimmed();
+    if (!taken(base)) {
+        return base;
+    }
+    for (int n = 2;; ++n) {
+        const QString name = QStringLiteral("%1 %2").arg(base).arg(n);
+        if (!taken(name)) {
+            return name;
+        }
+    }
+}
+
+QString Editor::folderName(const core::Sketch& s, Id folder)
+{
+    return pyString(s.hasFolder(folder) ? s.folder(folder).name : std::string());
+}
+
+Id Editor::addFolder(const QString& name, const std::vector<Id>& layers)
+{
+    const QString unique = uniqueFolderName(m_sketch, name);
+    const Id id = m_sketch.addFolder(unique.toStdString(), layers);
+    QStringList names;
+    for (Id l : layers) {
+        names << layerName(m_sketch, l);
+    }
+    log(QStringLiteral("s.add_folder(%1, [%2])").arg(pyString(unique.toStdString()), names.join(QStringLiteral(", "))));
+    return id;
+}
+
+void Editor::renameFolder(Id folder, const QString& name)
+{
+    const QString was = folderName(m_sketch, folder);
+    const QString unique = uniqueFolderName(m_sketch, name, folder);
+    m_sketch.renameFolder(folder, unique.toStdString());
+    log(QStringLiteral("s.rename_folder(%1, %2)").arg(was, pyString(unique.toStdString())));
+}
+
+void Editor::removeFolder(Id folder)
+{
+    const QString was = folderName(m_sketch, folder);
+    m_sketch.removeFolder(folder);
+    log(QStringLiteral("s.delete_folder(%1)").arg(was));
+}
+
+void Editor::setLayerFolder(Id layer, Id folder)
+{
+    m_sketch.setLayerFolder(layer, folder);
+    log(QStringLiteral("s.set_layer_folder(%1, %2)")
+            .arg(layerName(m_sketch, layer), folder == core::kNoId ? QStringLiteral("None") : folderName(m_sketch, folder)));
+}
+
+bool Editor::stepLayer(Id layer, int direction)
+{
+    if (!m_sketch.stepLayer(layer, direction)) {
+        return false;
+    }
+    log(QStringLiteral("s.step_layer(%1, %2)").arg(layerName(m_sketch, layer)).arg(direction < 0 ? -1 : 1));
+    return true;
+}
+
+bool Editor::stepFolder(Id folder, int direction)
+{
+    if (!m_sketch.stepFolder(folder, direction)) {
+        return false;
+    }
+    log(QStringLiteral("s.step_folder(%1, %2)").arg(folderName(m_sketch, folder)).arg(direction < 0 ? -1 : 1));
+    return true;
+}
+
 std::vector<Id> Editor::project(const std::vector<Id>& sources)
 {
     std::vector<Id> copies;
