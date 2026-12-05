@@ -472,13 +472,14 @@ void MainWindow::importDrawing(const QString& given)
 {
     QString path = given;
     if (path.isEmpty()) {
-        path = QFileDialog::getOpenFileName(this, tr("Import"), QString(), tr("Drawings (*.svg *.dxf)"));
+        path = QFileDialog::getOpenFileName(this, tr("Import"), QString(),
+                                            tr("Drawings (*.svg *.dxf *.setsq);;Setsquare drawings (*.setsq);;SVG (*.svg);;DXF (*.dxf)"));
         if (path.isEmpty()) {
             return;
         }
     }
     const core::Sketch& s = m_doc->sketch();
-    ImportDialog dialog(path, QString::fromStdString(s.sublayer(s.activeSublayer()).name), s.page().has_value(), this);
+    ImportDialog dialog(path, QString::fromStdString(s.sublayer(s.activeSublayer()).name), s.page().has_value(), &s, this);
     if (!dialog.readable()) {
         QMessageBox::warning(this, tr("Import"), tr("Can't import %1: %2").arg(QFileInfo(path).fileName(), dialog.error()));
         return;
@@ -500,6 +501,31 @@ void MainWindow::importDrawing(const QString& given)
         m_view->fitAll();
     }
     statusBar()->showMessage(tr("Imported %1: %2").arg(QFileInfo(path).fileName(), report.summary()), 10000);
+}
+
+void MainWindow::saveSelection(const QString& given)
+{
+    const std::set<core::Id>& selected = m_view->selection();
+    if (selected.empty()) {
+        statusBar()->showMessage(tr("Select what to save first"), 5000);
+        return;
+    }
+    QString path = given;
+    if (path.isEmpty()) {
+        const QString folder = m_doc->filePath().isEmpty() ? QString() : QFileInfo(m_doc->filePath()).absolutePath();
+        path = QFileDialog::getSaveFileName(this, tr("Save Selection As"), QDir(folder).filePath(tr("Part.setsq")),
+                                            tr("Setsquare drawings (*.setsq)"));
+        if (path.isEmpty()) {
+            return;
+        }
+    }
+    QString error;
+    if (!m_doc->savePart(path, {selected.begin(), selected.end()}, {}, {}, &error)) {
+        QMessageBox::warning(this, tr("Save Selection"), error);
+        return;
+    }
+    statusBar()->showMessage(tr("Saved the selection as %1 (File > Import brings it into a drawing)").arg(QFileInfo(path).fileName()),
+                             8000);
 }
 
 void MainWindow::insertImage(const QString& given)
@@ -1039,9 +1065,15 @@ void MainWindow::createActions()
     auto* importAction = fileMenu->addAction(tr("I&mport..."));
     importAction->setObjectName(QStringLiteral("importAction"));
     importAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_I));
-    importAction->setToolTip(tr("Bring in an SVG or DXF drawing: its curves, strokes and fills (each of its layers held "
-                                "together as a group)"));
+    importAction->setToolTip(tr("Bring in an SVG or DXF drawing (its curves, strokes and fills; each of its layers held "
+                                "together as a group), or a Setsquare drawing with everything it has"));
     connect(importAction, &QAction::triggered, this, [this] { importDrawing(); });
+    m_saveSelection = fileMenu->addAction(tr("Save Se&lection As..."));
+    m_saveSelection->setObjectName(QStringLiteral("saveSelectionAction"));
+    m_saveSelection->setToolTip(tr("What's selected as a drawing of its own (with what it's built on, the constraints, "
+                                   "fills and annotations among it, and the parameters it uses), to import elsewhere"));
+    connect(m_saveSelection, &QAction::triggered, this, [this] { saveSelection(); });
+    connect(fileMenu, &QMenu::aboutToShow, this, [this] { m_saveSelection->setEnabled(!m_view->selection().empty()); });
     m_insertImage = fileMenu->addAction(tr("&Insert Image..."));
     m_insertImage->setObjectName(QStringLiteral("insertImageAction"));
     m_insertImage->setIcon(icons::forName(QStringLiteral("image")));

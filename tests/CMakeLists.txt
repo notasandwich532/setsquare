@@ -16,6 +16,7 @@ add_executable(core_tests
     core/test_features.cpp
     core/test_geometry.cpp
     core/test_measure.cpp
+    core/test_merge.cpp
     core/test_modify.cpp
     core/test_planegcs.cpp
     core/test_regions.cpp
@@ -37,6 +38,7 @@ add_executable(app_tests
     app/test_constraint_tools.cpp
     app/test_document.cpp
     app/test_export.cpp
+    app/test_parts.cpp
     app/test_eyedropper.cpp
     app/test_file_association.cpp
     app/test_gradient_tool.cpp

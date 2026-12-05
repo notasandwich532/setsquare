@@ -38,6 +38,7 @@ public:
 private:
     void rebuild();
     void showMenu(const QPoint& at);
+    void savePart(core::Id id, bool layer);  // a layer or sublayer, as a drawing of its own (asks where)
     bool isLayerRow(const QTreeWidgetItem* item) const;
 
     Document& m_doc;

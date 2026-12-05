@@ -8,6 +8,7 @@
 #include <core/Parameters.h>
 #include <core/Expression.h>
 #include <core/Regions.h>
+#include <core/Merge.h>
 #include <core/Serialize.h>
 
 #include <QDir>
@@ -1167,6 +1168,36 @@ QString pyBool(bool b)
     return b ? QStringLiteral("True") : QStringLiteral("False");
 }
 }  // namespace
+
+bool Document::savePart(const QString& path, const std::vector<core::Id>& items, const std::vector<core::Id>& sublayers,
+                        const std::vector<core::Id>& layers, QString* error)
+{
+    if (!writeExport(path, [&] { return core::toJson(core::merge::extract(m_sketch, items, sublayers, layers)); }, error)) {
+        if (error) {
+            error->replace(tr("Couldn't export"), tr("Couldn't save that"));
+        }
+        return false;
+    }
+    QStringList args{pyString(path)};
+    if (!items.empty()) {
+        args << QStringLiteral("items=") + Editor::list(m_sketch, items);
+    }
+    auto names = [&](const std::vector<core::Id>& ids, bool sublayer) {
+        QStringList out;
+        for (core::Id id : ids) {
+            out << (sublayer ? Editor::sublayerName(m_sketch, id) : Editor::layerName(m_sketch, id));
+        }
+        return QLatin1Char('[') + out.join(QStringLiteral(", ")) + QLatin1Char(']');
+    };
+    if (!sublayers.empty()) {
+        args << QStringLiteral("sublayers=") + names(sublayers, true);
+    }
+    if (!layers.empty()) {
+        args << QStringLiteral("layers=") + names(layers, false);
+    }
+    announce(QStringLiteral("doc.save_part(%1)").arg(args.join(QStringLiteral(", "))));
+    return true;
+}
 
 bool Document::exportSvg(const QString& path, const core::exporter::SvgOptions& o, QString* error)
 {

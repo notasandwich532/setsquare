@@ -2372,7 +2372,10 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         }, py::arg("path"), py::arg("into") = "new_sublayer", py::arg("keep_layers") = true, py::arg("placement") = "file",
            py::arg("at") = py::none(), py::arg("curves") = "exact", py::arg("px_per_inch") = 96.0,
            py::arg("units") = py::none(), py::arg("use_page") = false,
-           "Import an SVG or DXF drawing (use_page=True: an SVG's page, its size given in real units or one this app wrote, becomes the sketch's): its curves (with their strokes) and fills, each of the file's layers held "
+           "Import an SVG or DXF drawing, or a Setsquare one (.setsq: everything it has, its history left behind; "
+           "refused if its parameters' names are taken here; into='new_layer' its layers as they are, 'new_sublayer' its "
+           "sublayers in this layer; placement='center' moves it, what was on its origin then on a point of its own) "
+           "(use_page=True: an SVG's page, its size given in real units or one this app wrote, becomes the sketch's): its curves (with their strokes) and fills, each of the file's layers held "
            "together as a group. into: 'sublayer' (the one being edited), 'new_sublayer' or 'new_layer'; keep_layers: "
            "the file's layers each in a sublayer of their own. placement: 'file' (its own coordinates; an SVG's page "
            "with its bottom-left corner on the origin), 'center' (its middle at at=(x, y)) or 'page' (an SVG's page on "
@@ -2978,6 +2981,30 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         }, py::arg("fills") = true, py::arg("undecorated") = true, py::arg("construction") = false,
            py::arg("margin") = 2.0, py::arg("page") = true, py::arg("text_as_outlines") = false,
            py::arg("hatch_lines") = false, py::arg("dimensions") = true, "The SVG export as a string (see export_svg).")
+        .def("save_part", [](const DocumentH&, const std::string& path, py::object items, py::object sublayers,
+                             py::object layers) {
+            const std::vector<Id> chosen = items.is_none() ? std::vector<Id>{} : itemsOf(items);
+            auto ids = [](py::object list, Id (*arg)(py::handle)) {
+                std::vector<Id> out;
+                if (!list.is_none()) {
+                    for (py::handle h : list.cast<py::sequence>()) {
+                        out.push_back(arg(h));
+                    }
+                }
+                return out;
+            };
+            Document::SilentRecording quiet(doc());
+            QString error;
+            if (!doc().savePart(QString::fromStdString(path), chosen, ids(sublayers, &sublayerArg), ids(layers, &layerArg),
+                                &error)) {
+                throw py::value_error(error.toStdString());
+            }
+        }, py::arg("path"), py::arg("items") = py::none(), py::arg("sublayers") = py::none(), py::arg("layers") = py::none(),
+           "Save part of the drawing as a drawing of its own (.setsq), to bring into others with Sketch.import_file: "
+           "items (curves, points, texts, fills, annotations, images, constraints) with what they're built on, and "
+           "whole sublayers and layers (names or handles); the constraints, fills and annotations among it and the "
+           "parameters it uses come too. It stays where it is; its layers and sublayers keep their names. No page, no "
+           "history.")
         .def("export_dxf", [](const DocumentH&, const std::string& path, bool styles, bool construction, bool fills,
                               bool textAsOutlines, bool dimensions) {
             core::exporter::DxfOptions o;

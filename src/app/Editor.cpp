@@ -6,6 +6,7 @@
 #include <core/Parameters.h>
 #include <core/Gradient.h>
 #include <core/Hatch.h>
+#include <core/Merge.h>
 #include <core/Regions.h>
 #include <core/Serialize.h>
 
@@ -1030,8 +1031,44 @@ importer::Report Editor::importFile(const QString& path, importer::Options o, do
     if (o.name.empty()) {
         o.name = QFileInfo(path).completeBaseName().toStdString();
     }
-    const importer::Drawing drawing = importer::read(path, pxPerInch, mmPerUnit);
-    importer::Report report = importer::build(m_sketch, drawing, o);
+    importer::Report report;
+    if (importer::isSketchFile(path)) {
+        // A drawing of this app's own: all of it, as it is (its history left behind).
+        const core::Sketch part = importer::readSketch(path);
+        core::merge::Options m;
+        m.into = o.into == importer::Into::Sublayer      ? core::merge::Into::Sublayer
+               : o.into == importer::Into::NewSublayer ? core::merge::Into::NewSublayers
+                                                         : core::merge::Into::NewLayers;
+        m.name = o.name;
+        if (o.placement == importer::Placement::Center) {
+            const core::Vec2 c = core::merge::center(part);
+            m.shift = {o.at.x - c.x, o.at.y - c.y};
+        }
+        const core::merge::Report r = core::merge::insert(m_sketch, part, m);
+        report.curves = r.curves;
+        report.fills = r.fills;
+        report.texts = r.texts;
+        report.images = r.images;
+        for (Id sub : r.sublayers) {
+            report.sublayers.push_back(m_sketch.sublayer(sub).name);
+        }
+        if (r.annotations > 0) {
+            report.notes.push_back(std::to_string(r.annotations) + (r.annotations == 1 ? " annotation" : " annotations"));
+        }
+        if (r.parameters > 0) {
+            report.notes.push_back(std::to_string(r.parameters) + (r.parameters == 1 ? " parameter" : " parameters"));
+        }
+        if (!r.origins.empty()) {
+            report.notes.push_back("what was on its origin is on a point of its own now");
+        }
+        if (r.dropped > 0) {
+            report.notes.push_back(std::to_string(r.dropped) + " constraints on its page's frame left out");
+        }
+    }
+    else {
+        const importer::Drawing drawing = importer::read(path, pxPerInch, mmPerUnit);
+        report = importer::build(m_sketch, drawing, o);
+    }
     QStringList args;
     args << pyPath(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()).toStdString());
     args << QStringLiteral("into=\"%1\"").arg(o.into == importer::Into::Sublayer      ? QStringLiteral("sublayer")

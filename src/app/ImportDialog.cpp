@@ -8,14 +8,22 @@
 #include <QLabel>
 #include <QPushButton>
 
-ImportDialog::ImportDialog(const QString& path, const QString& sublayer, bool hasPage, QWidget* parent)
+#include <core/Merge.h>
+
+#include <algorithm>
+
+ImportDialog::ImportDialog(const QString& path, const QString& sublayer, bool hasPage, const core::Sketch* drawing,
+                           QWidget* parent)
     : QDialog(parent)
     , m_path(path)
+    , m_drawing(drawing)
 {
     setObjectName(QStringLiteral("importDialog"));
     setWindowTitle(tr("Import %1").arg(QFileInfo(path).fileName()));
     m_svg = QFileInfo(path).suffix().compare(QStringLiteral("svg"), Qt::CaseInsensitive) == 0;
+    m_sketchFile = importer::isSketchFile(path);
     auto* form = new QFormLayout(this);
+    m_form = form;
 
     m_summary = new QLabel(this);
     m_summary->setObjectName(QStringLiteral("importSummary"));
@@ -26,8 +34,12 @@ ImportDialog::ImportDialog(const QString& path, const QString& sublayer, bool ha
     m_into->setObjectName(QStringLiteral("importInto"));
     m_into->addItem(tr("The sublayer being edited (%1)").arg(sublayer), static_cast<int>(importer::Into::Sublayer));
     m_into->addItem(tr("A new sublayer"), static_cast<int>(importer::Into::NewSublayer));
-    m_into->addItem(tr("A new layer"), static_cast<int>(importer::Into::NewLayer));
-    m_into->setCurrentIndex(1);
+    m_into->addItem(m_sketchFile ? tr("New layers (its own, as they are)") : tr("A new layer"),
+                    static_cast<int>(importer::Into::NewLayer));
+    if (m_sketchFile) {
+        m_into->setItemText(1, tr("New sublayers (its own) in this layer"));
+    }
+    m_into->setCurrentIndex(m_sketchFile ? 2 : 1);
     form->addRow(tr("Into"), m_into);
 
     m_keepLayers = new QCheckBox(this);
@@ -46,7 +58,7 @@ ImportDialog::ImportDialog(const QString& path, const QString& sublayer, bool ha
     m_placement->addItem(m_svg ? tr("As in the file (its page's corner on the origin)") : tr("As in the file"),
                          static_cast<int>(importer::Placement::AsInFile));
     m_placement->addItem(tr("Centred in the view"), static_cast<int>(importer::Placement::Center));
-    if (hasPage) {
+    if (hasPage && !m_sketchFile) {
         m_placement->addItem(m_svg ? tr("On the page (page to page)") : tr("On the page (its corner on the page's)"),
                              static_cast<int>(importer::Placement::Page));
     }
@@ -81,6 +93,13 @@ ImportDialog::ImportDialog(const QString& path, const QString& sublayer, bool ha
     }
     m_pxPerInch->setVisible(m_svg);
     m_units->setVisible(!m_svg);
+    if (m_sketchFile) {
+        // (All of it comes as it is: nothing to choose about its curves, units or layers.)
+        for (QWidget* w : {static_cast<QWidget*>(m_keepLayers), static_cast<QWidget*>(m_usePage),
+                           static_cast<QWidget*>(m_curves), static_cast<QWidget*>(m_units)}) {
+            form->setRowVisible(w, false);
+        }
+    }
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons->button(QDialogButtonBox::Ok)->setText(tr("Import"));
@@ -95,6 +114,10 @@ ImportDialog::ImportDialog(const QString& path, const QString& sublayer, bool ha
 
 void ImportDialog::reread()
 {
+    if (m_sketchFile) {
+        readSketchFile();
+        return;
+    }
     try {
         const importer::Drawing d = importer::read(m_path, pxPerInch(), mmPerUnit());
         double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -161,4 +184,69 @@ std::optional<double> ImportDialog::mmPerUnit() const
 {
     const double mm = m_units->currentData().toDouble();
     return !m_svg && mm > 0 ? std::optional<double>(mm) : std::nullopt;
+}
+
+void ImportDialog::readSketchFile()
+{
+    try {
+        const core::Sketch part = importer::readSketch(m_path);
+        double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
+        int curves = 0;
+        for (const auto& [id, e] : part.entities()) {
+            if (part.isReference(id)) {
+                continue;
+            }
+            if (const auto* p = std::get_if<core::Point>(&e.geom)) {
+                x0 = std::min(x0, p->x);
+                y0 = std::min(y0, p->y);
+                x1 = std::max(x1, p->x);
+                y1 = std::max(y1, p->y);
+            }
+            else {
+                ++curves;
+            }
+        }
+        if (x0 > x1 && part.images().empty() && part.texts().empty()) {
+            throw core::SketchError("there's nothing in it to import");
+        }
+        QStringList what{curves == 1 ? tr("1 curve") : tr("%1 curves").arg(curves)};
+        auto count = [&](size_t n, const QString& one, const QString& many) {
+            if (n > 0) {
+                what << (n == 1 ? one : many.arg(n));
+            }
+        };
+        count(part.constraints().size(), tr("1 constraint"), tr("%1 constraints"));
+        count(part.fills().size(), tr("1 fill"), tr("%1 fills"));
+        count(part.texts().size(), tr("1 text"), tr("%1 texts"));
+        count(part.drawnDimensions().size(), tr("1 annotation"), tr("%1 annotations"));
+        count(part.images().size(), tr("1 image"), tr("%1 images"));
+        count(part.parameters().size(), tr("1 parameter"), tr("%1 parameters"));
+        QString text = x0 <= x1 ? tr("<b>%1 × %2 mm</b>; ").arg(x1 - x0, 0, 'f', 1).arg(y1 - y0, 0, 'f', 1) : QString();
+        text += what.join(QStringLiteral(", "));
+        if (part.layers().size() > 1) {
+            text += tr(" on %1 layers").arg(part.layers().size());
+        }
+        // Its parameters' names must be free here: it can't come in otherwise.
+        if (m_drawing) {
+            const std::vector<std::string> clash = core::merge::clashingParameters(*m_drawing, part);
+            if (!clash.empty()) {
+                QStringList names;
+                for (const std::string& n : clash) {
+                    names << QString::fromStdString(n);
+                }
+                throw core::SketchError(tr("its parameters' names are already used here: %1. Rename them in one of the "
+                                           "drawings first")
+                                            .arg(names.join(QStringLiteral(", ")))
+                                            .toStdString());
+            }
+        }
+        text += tr("<br>Its command history isn't brought in.");
+        m_readable = true;
+        m_summary->setText(text);
+    }
+    catch (const core::SketchError& e) {
+        m_readable = false;
+        m_error = QString::fromStdString(e.what());
+        m_summary->setText(tr("Can't import this: %1").arg(m_error));
+    }
 }

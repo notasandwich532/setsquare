@@ -59,7 +59,8 @@ e.center, e.major, e.minor               # points (the axes are kept at right an
 e.major_radius, e.minor_radius, e.angle  # s.radius(e, value=30): the major semi-axis
 sp = s.spline([(0, 0), (10, 10), (20, 0)])                    # through the points
 sp = s.spline([p1, p2, p3, p4], kind="control", closed=True)  # pulled by them
-sp.points, sp.kind, sp.closed, sp.lengthbottom, right, top, left = s.rectangle((0, 0), (30, 20))   # sides come H/V constrained
+sp.points, sp.kind, sp.closed, sp.length
+bottom, right, top, left = s.rectangle((0, 0), (30, 20))   # sides come H/V constrained
 s.delete(l, c)                           # and whatever depends on them
 ```
 
@@ -332,6 +333,24 @@ s.measure_angle(line1, line2)      # degrees between two lines as drawn (a corne
 s.measure_between(a, b)            # (distance, dx, dy) from a to b: points, or (x, y)
 s.measure_area(at=(x, y))          # mm^2 of the closed area there, its holes taken off; None if not enclosed
 ```
+
+### Parts: drawings into drawings
+Part of a drawing saved as a `.setsq` of its own, and a `.setsq` brought into another drawing with
+everything it has (constraints, dimensions, patterns, strokes, fills, text, annotations, images,
+layers, parameters). Nothing stays linked: once in, it's ordinary geometry. Its command history is
+left behind, and it's refused (`ValueError`, naming them) if any of its parameters' names are
+already used in the drawing.
+```python
+doc.save_part(path, items=[l1, c4])              # what it's built on, and the constraints, fills and
+doc.save_part(path, sublayers=["Holes"])         #   annotations among it, and the parameters it uses
+doc.save_part(path, layers=["Bracket"])          # (it stays where it is; layers keep their names)
+s.import_file("part.setsq", into="new_layer")    # its layers as they are ("new_sublayer", "sublayer")
+s.import_file("part.setsq", placement="center", at=(100, 50))
+#   moved: what was on its origin (and axes) is on a point of its own (and level/upright lines
+#   through it), free to be put where it's wanted
+```
+In the app: **File → Save Selection As…**, **Save As File…** on a layer or sublayer in the
+Browser, and **File → Import…** for `.setsq` files.
 
 ### Document and window
 ```python

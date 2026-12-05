@@ -38,6 +38,8 @@ public:
     void insertImage(const QString& path = {});
     // File > Import: an SVG or DXF drawing (empty path: ask which), with its options.
     void importDrawing(const QString& path = {});
+    // What's selected, as a drawing of its own (asks where, unless given).
+    void saveSelection(const QString& path = {});
 
     // Tool names as used by Python's app.tool.
     static QString toolName(ToolKind kind);
@@ -88,6 +90,7 @@ private:
     core::exporter::SvgOptions m_imageSvgOptions;  // (so are PNGs and JPGs)
     Document::ImageOptions m_imageOptions;
     QAction* m_insertImage = nullptr;
+    QAction* m_saveSelection = nullptr;
     class Recovery* m_recovery = nullptr;
     class QMenu* m_recentFilesMenu = nullptr;
     void fillRecentMenu();

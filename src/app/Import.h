@@ -151,6 +151,10 @@ enum class Curves
 Drawing readSvg(const QByteArray& data, double pxPerInch = 96.0, const QString& folder = {});
 Drawing readDxf(const QByteArray& data, std::optional<double> mmPerUnit = std::nullopt, const QString& folder = {});
 Drawing read(const QString& path, double pxPerInch = 96.0, std::optional<double> mmPerUnit = std::nullopt);
+// A drawing of this app's own (.setsq), to bring in whole (see core/Merge.h): as saved, its command
+// history left behind. Throws core::SketchError if it can't be read.
+core::Sketch readSketch(const QString& path);
+bool isSketchFile(const QString& path);  // .setsq
 
 enum class Into
 {

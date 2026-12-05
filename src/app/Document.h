@@ -154,6 +154,10 @@ public:
     // Opens a copy autosaved before a crash as unsaved changes to `original` (empty: untitled), so
     // saving goes to the original.
     bool openRecovered(const QString& copy, const QString& original, QString* error = nullptr);
+    // Writes part of the drawing as a drawing of its own (see core::merge::extract): items, whole
+    // sublayers and layers. Doesn't change the document.
+    bool savePart(const QString& path, const std::vector<core::Id>& items, const std::vector<core::Id>& sublayers,
+                  const std::vector<core::Id>& layers, QString* error = nullptr);
     // Writes the drawing as SVG (see core/Export.h). Doesn't change the document.
     bool exportSvg(const QString& path, const core::exporter::SvgOptions& options, QString* error = nullptr);
     bool exportDxf(const QString& path, const core::exporter::DxfOptions& options, QString* error = nullptr);

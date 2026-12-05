@@ -1,0 +1,237 @@
+// Drawings into drawings: part of one saved as its own (extract), a whole one brought into another
+// (insert), with everything a drawing has, ids anew; its origin replaced by a point of its own when
+// it's moved; refused when a parameter's name is taken.
+
+#include <core/Builders.h>
+#include <core/Features.h>
+#include <core/Merge.h>
+#include <core/Parameters.h>
+#include <core/Serialize.h>
+#include <core/Solver.h>
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+
+using namespace core;
+using Catch::Approx;
+
+namespace
+{
+// A bracket: a 30 x 20 plate (its corner on the origin, its width the parameter w, the height a
+// dimension), a hole in it (stroked, its diameter set), patterned twice along; the plate filled,
+// a note on it and its width annotated; and on a second layer, a line level with the X axis.
+struct Bracket
+{
+    Sketch s;
+    build::Rectangle plate;
+    Id hole = kNoId, pattern = kNoId, fill = kNoId, note = kNoId, width = kNoId, line = kNoId;
+    Id top = kNoId;  // the second layer
+
+    Bracket()
+    {
+        s.setParameters({{"w", "30", 0, ""}});
+        s.ensureOrigin();
+        plate = build::rectangle(s, s.addPoint(0, 0), s.addPoint(30, 20));
+        s.addConstraint(ConstraintType::Coincident, {plate.corners[0], s.origin()});
+        const Id wide = s.addConstraint(ConstraintType::HorizontalDistance, {plate.sides[0]}, 30);
+        s.setConstraintExpression(wide, "w");
+        s.addConstraint(ConstraintType::VerticalDistance, {plate.sides[1]}, 20);
+        hole = s.addCircle(6, 10, 2);
+        s.addConstraint(ConstraintType::Diameter, {hole}, 4);
+        s.addConstraint(ConstraintType::Distance, {s.circle(hole).center, plate.sides[3]}, 6);
+        s.addConstraint(ConstraintType::Distance, {s.circle(hole).center, plate.sides[0]}, 10);
+        s.setStroke(hole, StrokeStyle{{0xff, 0, 0, 255}, 0.5, Dash::Solid, {}});
+        pattern = feature::linearPattern(s, {hole}, {3, 8.0});
+        Fill f;
+        f.color = Color{0, 0x80, 0xff, 255};
+        f.seed = Point{25, 3};
+        f.layer = s.activeLayer();
+        f.boundary.assign(plate.sides.begin(), plate.sides.end());  // (as the app finds it)
+        fill = s.addFill(f);
+        Text t;
+        t.anchor = s.addPoint(2, 22);
+        t.text = "Bracket";
+        t.font = "Arial";
+        note = s.addText(t);
+        DrawnDimension d;
+        d.kind = DrawnDimensionKind::Aligned;
+        d.refs = {plate.sides[0]};
+        width = s.addDrawnDimension(d);
+        top = s.addLayer("Top", "Guides");
+        s.setActiveLayer(top);
+        line = s.addLine(0, 40, 30, 40);
+        s.addConstraint(ConstraintType::Parallel, {line, s.xAxis()});
+        s.setActiveLayer(s.layers().back().id);
+        REQUIRE(solve(s).ok);
+    }
+};
+
+Vec2 at(const Sketch& s, Id point)
+{
+    return {s.point(point).x, s.point(point).y};
+}
+}  // namespace
+
+TEST_CASE("Merge: a whole drawing into another, everything it has, ids anew", "[merge]")
+{
+    Bracket b;
+    const Sketch part = fromJson(toJson(b.s));
+    const int dof = solve(const_cast<Sketch&>(b.s)).dof;
+
+    Sketch drawing;
+    drawing.addLine(-50, -50, -10, -10);  // (something there already: its ids are taken)
+    merge::Options o;
+    o.name = "bracket";
+    const merge::Report r = merge::insert(drawing, part, o);
+
+    // Two new layers, in the file's order (its top on top), with their sublayers and names.
+    REQUIRE(r.layers.size() == 2);
+    CHECK(drawing.layers().front().name == "Top");
+    CHECK(drawing.layers()[1].name == "Layer 1 (2)");  // (taken: this drawing's own)
+    CHECK(drawing.layers().back().name == "Layer 1");
+    CHECK(drawing.annotationSublayer(drawing.layers()[1].id) != kNoId);  // (its annotations' own, still)
+    // Everything came, nothing of the drawing's was touched.
+    CHECK(r.curves == static_cast<int>(std::ranges::count_if(part.entities(), [&](const auto& kv) {
+              return kv.second.kind() != EntityKind::Point && !part.isReference(kv.first);
+          })));
+    CHECK(r.constraints == static_cast<int>(part.constraints().size()));
+    CHECK(r.fills == 1);
+    CHECK(r.texts == 1);
+    CHECK(r.annotations == 1);
+    CHECK(r.dropped == 0);
+    CHECK(r.origins.empty());  // (left where it was: on the drawing's origin)
+    REQUIRE(drawing.parameters().size() == 1);
+    CHECK(drawing.parameters()[0].name == "w");
+    const Id hole = r.ids.at(b.hole);
+    REQUIRE(drawing.stroke(hole));
+    CHECK(drawing.stroke(hole)->color == (Color{0xff, 0, 0, 255}));
+    CHECK(drawing.text(r.ids.at(b.note)).text == "Bracket");
+    CHECK(drawing.drawnDimension(r.ids.at(b.width)).refs == std::vector<Id>{r.ids.at(b.plate.sides[0])});
+    CHECK(drawing.fill(r.ids.at(b.fill)).layer == drawing.layerOf(hole));
+    CHECK(drawing.layerOf(r.ids.at(b.line)) == drawing.layers().front().id);
+
+    // Solved as it was, its width still the parameter's: change w and it follows.
+    SolveResult solved = solve(drawing);
+    CHECK(solved.ok);
+    CHECK(solved.dof == dof + 4);  // (and the drawing's own line)
+    CHECK(at(drawing, r.ids.at(b.plate.corners[2])).x == Approx(30));
+    drawing.setParameters({{"w", "40", 0, ""}});
+    parameters::update(drawing);
+    REQUIRE(solve(drawing).ok);
+    CHECK(at(drawing, r.ids.at(b.plate.corners[2])).x == Approx(40));
+    // (And saves and opens.)
+    CHECK(fromJson(toJson(drawing)).constraints().size() == drawing.constraints().size());
+}
+
+TEST_CASE("Merge: moved, its origin becomes a point of its own (and its axes, lines held level and upright)", "[merge]")
+{
+    Bracket b;
+    const Sketch part = fromJson(toJson(b.s));
+    Sketch drawing;
+    merge::Options o;
+    o.shift = {100, 50};
+    const merge::Report r = merge::insert(drawing, part, o);
+    REQUIRE(r.origins.size() == 2);  // (one in each layer that used it)
+    CHECK(r.dropped == 0);
+    const SolveResult solved = solve(drawing);
+    REQUIRE(solved.ok);
+    // Where it was moved to, its corner on its own origin point.
+    const Id corner = r.ids.at(b.plate.corners[0]);
+    CHECK(at(drawing, corner).x == Approx(100));
+    CHECK(at(drawing, corner).y == Approx(50));
+    const Id origin = r.origins.front();
+    CHECK(drawing.layerOf(origin) == drawing.layerOf(corner));
+    // That point is free: moved, the plate comes with it.
+    drawing.point(origin).x = 120;
+    REQUIRE(solveHolding(drawing, {origin}).ok);  // (as dragging it)
+    CHECK(at(drawing, corner).x == Approx(120));
+    CHECK(at(drawing, r.ids.at(b.plate.corners[2])).x == Approx(150));
+    // The guide line is still level (parallel to its layer's own X axis line).
+    const Line& guide = drawing.line(r.ids.at(b.line));
+    CHECK(at(drawing, guide.p1).y == Approx(at(drawing, guide.p2).y));
+}
+
+TEST_CASE("Merge: refused when a parameter's name is in use", "[merge]")
+{
+    Bracket b;
+    const Sketch part = fromJson(toJson(b.s));
+    Sketch drawing;
+    drawing.setParameters({{"W", "5", 0, ""}});  // (names ignore case)
+    try {
+        merge::insert(drawing, part, {});
+        FAIL("should have been refused");
+    }
+    catch (const SketchError& e) {
+        CHECK(std::string(e.what()).find("w") != std::string::npos);
+    }
+    CHECK(merge::clashingParameters(drawing, part) == std::vector<std::string>{"w"});
+}
+
+TEST_CASE("Merge: into the sublayer being edited, or new sublayers", "[merge]")
+{
+    Bracket b;
+    const Sketch part = fromJson(toJson(b.s));
+    Sketch drawing;
+    merge::Options o;
+    o.into = merge::Into::Sublayer;
+    merge::Report r = merge::insert(drawing, part, o);
+    CHECK(drawing.layers().size() == 1);
+    CHECK(drawing.sublayerOf(r.ids.at(b.hole)) == drawing.activeSublayer());
+    CHECK(drawing.sublayerOf(r.ids.at(b.width)) == drawing.annotationSublayer(drawing.activeLayer()));
+    CHECK(solve(drawing).ok);
+
+    Sketch more;
+    o.into = merge::Into::NewSublayers;
+    o.name = "bracket";
+    r = merge::insert(more, part, o);
+    CHECK(more.layers().size() == 1);
+    CHECK(more.sublayer(more.sublayerOf(r.ids.at(b.hole))).name == "Layer 1 - Sublayer 1");
+    CHECK(more.sublayer(more.sublayerOf(r.ids.at(b.line))).name == "Top - Guides");
+    CHECK(solve(more).ok);
+}
+
+TEST_CASE("Merge: part of a drawing as its own, with what it's built on and needs", "[merge]")
+{
+    Bracket b;
+    // The hole alone: its centre comes; the plate, the dimensions to it, w and the pattern don't.
+    Sketch hole = merge::extract(b.s, {b.hole});
+    CHECK(std::ranges::count_if(hole.entities(), [&](const auto& kv) { return !hole.isReference(kv.first); }) == 2);
+    CHECK(hole.parameters().empty());
+    CHECK(hole.constraints().size() == 1);  // (its diameter: on it alone)
+    CHECK(hole.strokes().size() == 1);
+    CHECK(hole.layers().size() == 1);
+    CHECK(hole.layers().front().name == "Layer 1");
+    CHECK(hole.page() == std::nullopt);
+
+    // The plate's sides: the dimensions among them, the one tied to w (so w comes), its fill,
+    // its annotation; tied to the origin as it was.
+    std::vector<Id> sides(b.plate.sides.begin(), b.plate.sides.end());
+    Sketch plate = merge::extract(b.s, sides);
+    REQUIRE(plate.parameters().size() == 1);
+    CHECK(plate.parameters()[0].name == "w");
+    CHECK(plate.fills().size() == 1);
+    CHECK(plate.drawnDimensions().size() == 1);
+    CHECK(plate.texts().empty());  // (not chosen)
+    CHECK(plate.origin() != kNoId);
+    const SolveResult solved = solve(plate);
+    CHECK(solved.ok);
+    CHECK(solved.dof == 0);  // (the corner on the origin, the sizes: as it was)
+
+    // A whole layer.
+    Sketch top = merge::extract(b.s, {}, {}, {b.top});
+    CHECK(top.layers().size() == 1);
+    CHECK(top.layers().front().name == "Top");
+    CHECK(top.sublayers().front().name == "Guides");
+    CHECK(top.constraints().size() == 1);  // (level with the X axis, still)
+
+    // Saved and brought back where it was: what it was.
+    const Sketch reread = fromJson(toJson(plate));
+    Sketch again;
+    const merge::Report r = merge::insert(again, reread, {});
+    CHECK(r.constraints == static_cast<int>(plate.constraints().size()));
+    CHECK(solve(again).dof == 0);
+
+    CHECK_THROWS_AS(merge::extract(b.s, {}), SketchError);  // (nothing)
+}

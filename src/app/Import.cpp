@@ -9,6 +9,7 @@
 #include <core/Groups.h>
 #include <core/Hatch.h>
 #include <core/Regions.h>
+#include <core/Serialize.h>
 
 #include <QFile>
 #include <QDir>
@@ -685,6 +686,21 @@ bool GradientDef::operator==(const GradientDef& o) const
     return kind == o.kind && spread == o.spread && stops == o.stops && same(start, o.start) && same(end, o.end)
         && same(center, o.center) && rx == o.rx && ry == o.ry && phi == o.phi && focal.has_value() == o.focal.has_value()
         && (!focal || same(*focal, *o.focal));
+}
+
+core::Sketch readSketch(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        throw core::SketchError("can't open it: " + file.errorString().toStdString());
+    }
+    const QByteArray data = file.readAll();
+    return core::fromJson(data.toStdString());  // (no history asked for: none kept)
+}
+
+bool isSketchFile(const QString& path)
+{
+    return QFileInfo(path).suffix().compare(QStringLiteral("setsq"), Qt::CaseInsensitive) == 0;
 }
 
 QString Report::summary() const

@@ -9,6 +9,8 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMenu>
+#include <QDir>
+#include <QFileDialog>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
@@ -413,6 +415,24 @@ void BrowserPanel::moveSelectionTo(Id sublayer)
     }
 }
 
+void BrowserPanel::savePart(Id id, bool layer)
+{
+    const core::Sketch& s = m_doc.sketch();
+    const QString name = QString::fromStdString(layer ? s.layer(id).name : s.sublayer(id).name);
+    const QString folder = m_doc.filePath().isEmpty() ? QString() : QFileInfo(m_doc.filePath()).absolutePath();
+    const QString path = QFileDialog::getSaveFileName(this, layer ? tr("Save Layer As") : tr("Save Sublayer As"),
+                                                      QDir(folder).filePath(name + QStringLiteral(".setsq")),
+                                                      tr("Setsquare drawings (*.setsq)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    QString error;
+    const bool saved = layer ? m_doc.savePart(path, {}, {}, {id}, &error) : m_doc.savePart(path, {}, {id}, {}, &error);
+    if (!saved) {
+        QMessageBox::warning(this, tr("Save As File"), error);
+    }
+}
+
 void BrowserPanel::showMenu(const QPoint& at)
 {
     QTreeWidgetItem* item = m_tree->itemAt(at);
@@ -429,6 +449,7 @@ void BrowserPanel::showMenu(const QPoint& at)
         menu.addAction(s.layer(id).visible ? tr("Hide") : tr("Show"), this,
                        [this, id] { m_doc.setLayerVisible(id, !m_doc.sketch().layer(id).visible); });
         menu.addAction(tr("Rename"), this, [this, item] { m_tree->editItem(item, kName); });
+        menu.addAction(tr("Save As File..."), this, [this, id] { savePart(id, true); });
         menu.addSeparator();
         menu.addAction(tr("Move Up"), this, [this, id, index] {
                 m_view.tryEdit(tr("Move layer"), [&](Editor& ed) { ed.moveLayer(id, index - 1); });
@@ -469,6 +490,7 @@ void BrowserPanel::showMenu(const QPoint& at)
         menu.addAction(tr("Rename"), this, [this, item] { m_tree->editItem(item, kName); });
         menu.addAction(tr("Move Selection Here"), this, [this, id] { moveSelectionTo(id); })
             ->setEnabled(!m_view.selection().empty());
+        menu.addAction(tr("Save As File..."), this, [this, id] { savePart(id, false); });
         menu.addSeparator();
         menu.addAction(tr("Move Up"), this, [this, id, index] {
                 m_view.tryEdit(tr("Move sublayer"), [&](Editor& ed) { ed.moveSublayer(id, index - 1); });

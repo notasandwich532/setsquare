@@ -20,6 +20,8 @@ add_library(drawcore STATIC
     Measure.cpp
     Measure.h
     Gradient.h
+    Merge.cpp
+    Merge.h
     Groups.cpp
     Groups.h
     Modify.cpp

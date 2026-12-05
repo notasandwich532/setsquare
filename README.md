@@ -58,6 +58,7 @@ Download `Setsquare.zip` from the [latest release](https://github.com/notasandwi
 - **Autosave and crash recovery:** unsaved work is copied aside every minute and offered back if the app closes unexpectedly.
 - **Open Recent** for the last ten drawings, and .setsq files open with a double-click.
 - **Import** SVG and DXF drawings, keeping their curves, strokes, fills and layers (and an SVG's page, if you like).
+- **Parts:** save a selection, sublayer or layer as a drawing of its own, and import Setsquare drawings into others with everything they have: constraints, dimensions, patterns, fills, text, annotations, layers and parameters.
 - **Export** SVG, DXF (exact curves, for CAD and CAM, on your layers), PDF (true size, with real text), and PNG or JPG at any resolution.
 
 ### Python scripting
