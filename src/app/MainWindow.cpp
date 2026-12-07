@@ -1496,6 +1496,9 @@ void MainWindow::createActions()
     addDockWidget(Qt::RightDockWidgetArea, parametersDock);
     splitDockWidget(constraintsDock, parametersDock, Qt::Vertical);
     resizeDocks({constraintsDock, parametersDock}, {3, 1}, Qt::Vertical);
+    // Out of the way until wanted: View > Constraints, View > Parameters.
+    constraintsDock->hide();
+    parametersDock->hide();
 
     auto* browserDock = new QDockWidget(tr("Browser"), this);
     browserDock->setObjectName("BrowserDock");

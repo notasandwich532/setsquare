@@ -295,7 +295,7 @@ Constraints to geometry that wasn't copied are left behind.
 ## Constraints
 
 Pick the tool, then the geometry. Constraints show as small symbols on the canvas. The
-**Constraints** panel lists them all; select one there or on the canvas and press Delete to remove it.
+**Constraints** panel (View → Constraints; hidden at first) lists them all; select one there or on the canvas and press Delete to remove it.
 View → Show Constraints (`Ctrl+K`) hides or shows the symbols.
 
 | Tool | What it does |
@@ -330,7 +330,7 @@ A dimension's value can be a number, a sum (`20 + 5`), or an expression using pa
 
 ### Parameters
 
-The **Parameters** panel holds named values (`width = 120`, `hole = width / 10`). Dimensions,
+The **Parameters** panel (View → Parameters; hidden at first) holds named values (`width = 120`, `hole = width / 10`). Dimensions,
 patterns and offsets can use them; change a parameter and everything using it updates. Names are
 letters, digits and `_`, and don't care about case.
 
