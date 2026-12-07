@@ -121,7 +121,7 @@ struct Sizes
     explicit Sizes(double h)
         : h(h)
         , arrow(0.8 * h)
-        , halfWidth(0.8 * h * 0.18)
+        , halfWidth(0.8 * h * 0.36)
         , gap(0.25 * h)
         , over(0.5 * h)
         , textGap(0.3 * h)
