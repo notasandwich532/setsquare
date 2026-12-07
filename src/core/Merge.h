@@ -34,6 +34,10 @@ struct Options
     // own instead (and construction lines through it, held level and upright, for the axes): one
     // in each layer it goes into, where the origin was, free to be put where it's wanted.
     Vec2 shift{0, 0};
+    // Stand-ins for its origin and axes even if not moved (pasting: it follows the cursor).
+    bool standIns = false;
+    // Its parameters named as one of the drawing's are the drawing's (pasting), rather than refused.
+    bool reuseParameters = false;
 };
 
 struct Report
@@ -43,6 +47,7 @@ struct Report
     Id folder = kNoId;          // made for them: more than one layer, new layers
     std::vector<Id> sublayers;  // made (or used)
     std::vector<Id> origins;    // points made to stand for its origin
+    std::vector<Id> standIns;   // everything made to stand for its origin, axes and page frame
     int pageFrames = 0;         // stand-ins made for its page's frame (one a layer that uses it)
     int curves = 0, constraints = 0, fills = 0, texts = 0, images = 0, annotations = 0, parameters = 0;
     int dropped = 0;  // constraints and annotations on what isn't there (an axis's hidden end)
@@ -65,8 +70,13 @@ Vec2 center(const Sketch& sketch);
 // and annotations among them, and the parameters they use. Its layers and sublayers keep their
 // names. Where it is stays as it was (constraints to the origin and axes too). Its page comes too,
 // so what's on the page's frame can come with it (see insert: the page itself isn't brought in).
-// Throws SketchError if there's nothing in it.
+// Throws SketchError if there's nothing in it. Its ids are its own (`ids`, if given: from's -> its).
 Sketch extract(const Sketch& from, const std::vector<Id>& items, const std::vector<Id>& sublayers = {},
-               const std::vector<Id>& layers = {});
+               const std::vector<Id>& layers = {}, std::map<Id, Id>* ids = nullptr);
+
+// Pasting: all of `fragment` (from extract) into the active sublayer, centred at `at`, its
+// parameters the drawing's where it has them; its origin a point of its own, and its axes level and
+// upright construction lines through that point across its extent.
+Report paste(Sketch& drawing, const Sketch& fragment, Vec2 at);
 
 }  // namespace core::merge

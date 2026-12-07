@@ -9,6 +9,7 @@
 
 #include <core/Features.h>
 #include <core/Geometry.h>
+#include <core/Merge.h>
 #include <core/Transform.h>
 
 #include <catch2/catch_approx.hpp>
@@ -564,7 +565,7 @@ TEST_CASE("Fillet settings are in a panel on the canvas", "[transform][options]"
 TEST_CASE("Paste follows the cursor", "[transform][paste]")
 {
     Fixture f;
-    f.view.setPasteFragment(xform::extract(f.sketch(), {f.rect.sides.begin(), f.rect.sides.end()}));
+    f.view.setPasteFragment(merge::extract(f.sketch(), {f.rect.sides.begin(), f.rect.sides.end()}));
     f.view.setTool(ToolKind::Paste);
     f.click(60, 60);
     CHECK(f.count(EntityKind::Line) == 8);

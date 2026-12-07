@@ -66,17 +66,6 @@ inline std::map<Id, Id> copy(Sketch& sketch, const std::vector<Id>& selection, c
 // they are (solve afterwards to fit the rest around them). Throws SketchError for a mirroring map.
 void apply(Sketch& sketch, const std::vector<Id>& selection, const Affine& t);
 
-// The selection as a sketch of its own, with the constraints among it: what the clipboard holds.
-Sketch extract(const Sketch& from, const std::vector<Id>& selection);
-
-// Centre of the bounding box of a fragment's points: the spot that follows the cursor when
-// pasting.
-Vec2 anchor(const Sketch& fragment);
-
-// Copies everything in `fragment` into `to`, moved so its anchor lands on `at`. Returns
-// fragment ids -> new ids.
-std::map<Id, Id> paste(Sketch& to, const Sketch& fragment, Vec2 at);
-
 // Mirrors the selection across `line`, keeping each copy symmetric to its original with
 // Symmetric constraints (and Equal for circles). Points on the mirror line are shared rather
 // than copied. Returns old -> new ids of the mirrored entities.

@@ -4,6 +4,7 @@
 
 #include <core/Builders.h>
 #include <core/Features.h>
+#include <core/Merge.h>
 #include <core/Modify.h>
 #include <core/Sketch.h>
 #include <core/Transform.h>
@@ -92,8 +93,8 @@ public:
     // changes when the number of points does.
     core::Id divide(core::Id line, const core::feature::DivideParams& p);
     core::Id setDivide(core::Id divide, const core::feature::DivideParams& p);
-    // Inserts clipboard contents (a sketch fragment, see core::xform::paste) centred at `at`.
-    std::map<core::Id, core::Id> paste(const core::Sketch& fragment, core::Vec2 at);
+    // Inserts clipboard contents (a sketch fragment, see core::merge::paste) centred at `at`.
+    core::merge::Report paste(const core::Sketch& fragment, core::Vec2 at);
 
     static core::Affine moveMap(double dx, double dy, double angle, core::Vec2 about);
 

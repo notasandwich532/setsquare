@@ -2931,8 +2931,16 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         .def("chain", [](const SketchH&, py::handle curve) { return wrapAll(core::feature::chainAt(sketch(), idOf(curve))); },
              py::arg("curve"), "The curves joined end to end with this one, in order.")
         .def("extract", [](const SketchH&, py::handle items) {
-            return core::toJson(core::xform::extract(sketch(), itemsOf(items)), true);
-        }, py::arg("items"), "Items and the constraints among them as JSON, as the clipboard holds them.")
+            try {
+                return core::toJson(core::merge::extract(sketch(), itemsOf(items)), true);
+            }
+            catch (const core::SketchError& e) {
+                throw py::value_error(e.what());
+            }
+        }, py::arg("items"),
+           "Items (geometry, texts, annotations, constraints) as JSON, as the clipboard holds them: with "
+           "what they're built on, the constraints among them and to the origin and axes, and the "
+           "parameters their expressions use.")
         .def("paste", [](const SketchH&, const std::string& data, py::handle at) {
             core::Sketch fragment;
             try {
@@ -2944,7 +2952,7 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             const core::Vec2 where = vecArg(at);
             return editCurves("Paste", [&](Editor& ed) {
                 std::vector<Id> made;
-                for (const auto& [from, to] : ed.paste(fragment, where)) {
+                for (const auto& [from, to] : ed.paste(fragment, where).ids) {
                     if (fragment.hasEntity(from)) {
                         made.push_back(to);
                     }
@@ -2952,7 +2960,10 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 return made;
             });
         }, py::arg("data"), py::arg("at"),
-           "Insert items from extract() (or the clipboard), centred at `at`. Returns the new entities.")
+           "Insert items from extract() (or the clipboard) into the active sublayer, centred at `at`. "
+           "Parameters it shares with this drawing by name are this drawing's. What was tied to its "
+           "origin and axes is tied to a point of its own and construction lines through it. Returns "
+           "the new entities.")
 
         // status
         .def("solve", [](const SketchH&) { return doc().solveResult(); },

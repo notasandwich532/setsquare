@@ -555,15 +555,6 @@ Id Editor::offset(const std::vector<Id>& curves, double distance, core::Vec2 tow
     return id;
 }
 
-std::map<Id, Id> Editor::paste(const core::Sketch& fragment, core::Vec2 at)
-{
-    std::map<Id, Id> map = xform::paste(m_sketch, fragment, at);
-    makeLetters(map);
-    // The fragment travels as JSON (single-quoted: it has no single quotes or backslashes).
-    log(QStringLiteral("s.paste('%1', at=%2)").arg(QString::fromStdString(core::toJson(fragment, true)), pair(at)));
-    return map;
-}
-
 QString Editor::strokeArgs(const core::Sketch& sketch, const core::StrokeStyle& style)
 {
     const QString color = style.gradient.active() ? gradientCall(sketch, style.gradient)
@@ -654,6 +645,18 @@ QString pyString(const std::string& text)
 }
 
 // The settings of a text as Python keyword arguments (leaving out the defaults).
+}  // namespace
+
+core::merge::Report Editor::paste(const core::Sketch& fragment, core::Vec2 at)
+{
+    core::merge::Report r = core::merge::paste(m_sketch, fragment, at);
+    makeLetters(r.ids);
+    log(QStringLiteral("s.paste(%1, at=%2)").arg(pyString(core::toJson(fragment, true)), pair(at)));
+    return r;
+}
+
+namespace
+{
 QString textArgs(const core::Sketch& sketch, const core::Text& t)
 {
     QStringList args;

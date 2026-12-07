@@ -296,6 +296,7 @@ private:
                 m_to.entity(p).construction = true;
                 m_to.entity(p).fixed = !m_moved;
                 f.page[corner] = p;
+                m_report.standIns.push_back(p);
             }
             std::vector<Id> edges;
             for (Id edge : m_from.pageEdges()) {
@@ -304,6 +305,7 @@ private:
                 m_to.entity(made).construction = true;
                 f.page[edge] = made;
                 edges.push_back(made);
+                m_report.standIns.push_back(made);
             }
             if (m_moved) {
                 m_to.addConstraint(ConstraintType::Horizontal, {edges.front()});
@@ -338,6 +340,22 @@ private:
             return std::ranges::any_of(m_from.constraints(), [&](const auto& kv) { return refersAxis(kv.second.refs); })
                 || std::ranges::any_of(m_from.drawnDimensions(), [&](const auto& kv) { return refersAxis(kv.second.refs); });
         }();
+        // Its extent (with the origin), for the axes' lines to reach across.
+        double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+        for (const auto& [id, e] : m_from.entities()) {
+            if (const auto* p = std::get_if<Point>(&e.geom); p && !m_from.isReference(id) && kept(id)) {
+                x0 = std::min(x0, p->x);
+                x1 = std::max(x1, p->x);
+                y0 = std::min(y0, p->y);
+                y1 = std::max(y1, p->y);
+            }
+        }
+        if (x1 - x0 < 1e-9) {
+            x1 = 10;
+        }
+        if (y1 - y0 < 1e-9) {
+            y1 = 10;
+        }
         const Id active = m_to.activeSublayer();
         for (Id sub : users) {
             const Id layer = layerFor(sub);
@@ -347,15 +365,26 @@ private:
             m_to.setActiveSublayer(sublayerFor(sub));
             Frame f;
             f.origin = m_to.addPoint(m_shift.x, m_shift.y);
+            m_report.standIns.push_back(f.origin);
             if (axesUsed) {
-                const Id qx = m_to.addPoint(m_shift.x + 10, m_shift.y), qy = m_to.addPoint(m_shift.x, m_shift.y + 10);
-                f.xAxis = m_to.addLine(f.origin, qx);
-                f.yAxis = m_to.addLine(f.origin, qy);
-                for (Id id : {qx, qy, f.xAxis, f.yAxis}) {
+                // An end at the origin is the point standing for it; else a point of its own.
+                auto end = [&](double x, double y) {
+                    if (x == 0 && y == 0) {
+                        return f.origin;
+                    }
+                    const Id p = m_to.addPoint(m_shift.x + x, m_shift.y + y);
+                    m_to.entity(p).construction = true;
+                    m_report.standIns.push_back(p);
+                    return p;
+                };
+                f.xAxis = m_to.addLine(end(x0, 0), end(x1, 0));
+                f.yAxis = m_to.addLine(end(0, y0), end(0, y1));
+                for (Id id : {f.xAxis, f.yAxis}) {
                     m_to.entity(id).construction = true;
+                    m_report.standIns.push_back(id);
                 }
                 m_to.addConstraint(ConstraintType::Horizontal, {f.xAxis});
-                group::create(m_to, {f.xAxis, f.yAxis});
+                group::create(m_to, {f.xAxis, f.yAxis, f.origin});
             }
             m_frames[layer] = f;
             m_report.origins.push_back(f.origin);
@@ -824,7 +853,8 @@ Vec2 center(const Sketch& s)
 
 Report insert(Sketch& drawing, const Sketch& part, const Options& options)
 {
-    if (const std::vector<std::string> clash = clashingParameters(drawing, part); !clash.empty()) {
+    const std::vector<std::string> clash = clashingParameters(drawing, part);
+    if (!clash.empty() && !options.reuseParameters) {
         std::string names;
         for (const std::string& n : clash) {
             names += (names.empty() ? "" : ", ") + n;
@@ -835,19 +865,25 @@ Report insert(Sketch& drawing, const Sketch& part, const Options& options)
     }
     Report report;
     const std::map<Id, Id> sublayers = placeSublayers(drawing, part, nullptr, options.into, options.name, report, false);
-    const bool moved = options.shift.x != 0.0 || options.shift.y != 0.0;
+    const bool moved = options.standIns || options.shift.x != 0.0 || options.shift.y != 0.0;
     Copier(drawing, part, nullptr, sublayers, options.shift, moved, report).run();
-    if (!part.parameters().empty()) {
-        std::vector<Parameter> all = drawing.parameters();
-        all.insert(all.end(), part.parameters().begin(), part.parameters().end());
+    // (Those it shares with the drawing by name: the drawing's.)
+    std::vector<Parameter> all = drawing.parameters();
+    for (const Parameter& p : part.parameters()) {
+        if (parameters::find(drawing, p.name) < 0) {
+            all.push_back(p);
+            ++report.parameters;
+        }
+    }
+    if (report.parameters > 0) {
         drawing.setParameters(std::move(all));
-        report.parameters = static_cast<int>(part.parameters().size());
     }
     parameters::update(drawing);
     return report;
 }
 
-Sketch extract(const Sketch& from, const std::vector<Id>& items, const std::vector<Id>& sublayers, const std::vector<Id>& layers)
+Sketch extract(const Sketch& from, const std::vector<Id>& items, const std::vector<Id>& sublayers, const std::vector<Id>& layers,
+               std::map<Id, Id>* ids)
 {
     // What's taken: what's chosen, and what it's built on.
     std::set<Id> keep;
@@ -963,7 +999,21 @@ Sketch extract(const Sketch& from, const std::vector<Id>& items, const std::vect
     out.setDimensionDecimals(from.dimensionDecimals());
     out.setParameters(parametersUsed(from, out));
     parameters::update(out);
+    if (ids) {
+        *ids = report.ids;
+    }
     return out;
+}
+
+Report paste(Sketch& drawing, const Sketch& fragment, Vec2 at)
+{
+    Options o;
+    o.into = Into::Sublayer;
+    const Vec2 c = center(fragment);
+    o.shift = {at.x - c.x, at.y - c.y};
+    o.standIns = true;
+    o.reuseParameters = true;
+    return insert(drawing, fragment, o);
 }
 
 }  // namespace core::merge

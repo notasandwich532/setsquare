@@ -183,8 +183,8 @@ o = s.offset(curve, 2, toward=(x, y))   # one curve offsets its whole chain; or 
 o = s.offset(curve, 2, both_sides=True, caps=True)  # both sides, ends closed with half circles
 o.value = 3                             # the distance; the originals stay put
 s.chain(curve)                          # the curves joined end to end with it
-data = s.extract(items)                 # JSON, as the clipboard holds it
-pasted = s.paste(data, at=(x, y))       # centred at (x, y)
+data = s.extract(items)                 # JSON, as the clipboard holds it (geometry, texts, annotations)
+pasted = s.paste(data, at=(x, y))       # centred at (x, y), into the active sublayer; parameters reused by name
 ```
 
 ### Dividing a line

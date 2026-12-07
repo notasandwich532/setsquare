@@ -273,8 +273,22 @@ Points along a line, evenly or by ratio. They stay in place as the line changes.
 
 ### Copy and paste
 
-Edit → Copy / Cut / Paste (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`). Copies keep their constraints among
-themselves. Paste follows the cursor: click to place, Esc when done.
+Edit → Copy / Cut / Paste (`Ctrl+C` / `Ctrl+X` / `Ctrl+V`). Paste follows the cursor: click to
+place, Esc when done. Everything goes into the sublayer you're editing, and what was pasted is left
+selected.
+
+What comes with a copy:
+- The selected geometry, texts and annotations, with what they're built on.
+- Constraints and dimensions among them, with their expressions. Parameters the expressions use
+  come too; any the drawing already has (by name) are the drawing's, so a copy pasted into the same
+  drawing stays tied to the same parameters.
+- Fixed geometry stays fixed (where it's pasted).
+- Strokes, fills whose whole outline is copied, and patterns whose copies are copied.
+- Constraints to the origin and axes: the origin becomes a point of the paste's own, and the axes
+  construction lines through it, held level and upright, across the pasted shape. Move that point
+  to place the copy; whatever was tied to the origin comes with it.
+
+Constraints to geometry that wasn't copied are left behind.
 
 ---
 

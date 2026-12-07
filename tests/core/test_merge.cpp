@@ -291,3 +291,87 @@ TEST_CASE("Merge: what's on the page's frame comes too (onto the drawing's, or a
     CHECK(moved.point(l.p2).x == Approx(155));
     CHECK(moved.point(l.p2).y == Approx(347));
 }
+TEST_CASE("Merge: pasting, with constraints, expressions, texts, annotations and fixed points; stand-ins for the origin and axes", "[merge][paste]")
+{
+    Bracket b;
+    Sketch& s = b.s;
+    const Id pin = s.addPoint(-5, -5);
+    s.entity(pin).fixed = true;
+    std::vector<Id> items(b.plate.sides.begin(), b.plate.sides.end());
+    items.insert(items.end(), {b.hole, b.note, b.width, b.line, pin});
+    std::map<Id, Id> taken;
+    const Sketch fragment = fromJson(toJson(merge::extract(s, items, {}, {}, &taken)));  // (as the clipboard has it)
+
+    // Into the drawing it came from: its parameter is the drawing's, not refused.
+    const Id active = s.activeSublayer();
+    merge::Report r = merge::paste(s, fragment, {200, 100});
+    const std::map<Id, Id> inFragment = taken;
+    for (auto& [id, made] : taken) {
+        made = r.ids.at(made);  // (from the original to what was pasted)
+    }
+    r.ids = taken;
+    CHECK(s.parameters().size() == 1);
+    CHECK(r.parameters == 0);
+    CHECK(r.dropped == 0);
+    CHECK(r.constraints == static_cast<int>(fragment.constraints().size()));
+    CHECK(r.texts == 1);
+    CHECK(r.annotations == 1);
+    CHECK(s.text(r.ids.at(b.note)).text == "Bracket");
+    CHECK(s.drawnDimension(r.ids.at(b.width)).refs == std::vector<Id>{r.ids.at(b.plate.sides[0])});
+    CHECK(s.entity(r.ids.at(pin)).fixed);
+    // All into the sublayer being edited (the guide line too, from the other layer).
+    CHECK(s.entity(r.ids.at(b.line)).sublayer == active);
+    CHECK(s.entity(r.ids.at(b.hole)).sublayer == active);
+
+    // Its origin a point of its own, where the corner on it went; its axes construction lines
+    // through that point, level and upright, across its extent (x -5..30, y -5..40).
+    REQUIRE(r.origins.size() == 1);
+    const Id origin = r.origins.front();
+    REQUIRE(solve(s).ok);
+    const Id corner = r.ids.at(b.plate.corners[0]);
+    CHECK(at(s, corner).x == Approx(at(s, origin).x));
+    CHECK(at(s, corner).y == Approx(at(s, origin).y));
+    CHECK(at(s, origin).x == Approx(200 - 12.5));  // (centred: its extent is -5..30 by -5..40)
+    std::vector<Id> lines;
+    for (Id id : r.standIns) {
+        if (s.entity(id).kind() == EntityKind::Line) {
+            lines.push_back(id);
+            CHECK(s.entity(id).construction);
+        }
+    }
+    REQUIRE(lines.size() == 2);
+    const Line& xLine = s.line(lines[0]);
+    const Line& yLine = s.line(lines[1]);
+    CHECK(at(s, xLine.p1).y == Approx(at(s, origin).y));
+    CHECK(at(s, xLine.p2).y == Approx(at(s, origin).y));
+    CHECK(at(s, xLine.p2).x - at(s, xLine.p1).x == Approx(35));
+    CHECK(at(s, yLine.p1).x == Approx(at(s, origin).x));
+    CHECK(at(s, yLine.p2).y - at(s, yLine.p1).y == Approx(45));
+
+    // Both widths still the parameter's.
+    CHECK(std::ranges::count_if(s.constraints(), [](const auto& kv) { return kv.second.expression == "w"; }) == 2);
+    s.setParameters({{"w", "40", 0, ""}});
+    parameters::update(s);
+    REQUIRE(solve(s).ok);
+    CHECK(at(s, b.plate.corners[2]).x == Approx(40));
+    CHECK(at(s, r.ids.at(b.plate.corners[2])).x - at(s, corner).x == Approx(40));
+    // Its origin point is free: moved, what's on it comes along.
+    s.point(origin).x += 10;
+    REQUIRE(solveHolding(s, {origin}).ok);
+    CHECK(at(s, corner).x == Approx(at(s, origin).x));
+    const Line& guide = s.line(r.ids.at(b.line));
+    CHECK(at(s, guide.p1).y == Approx(at(s, guide.p2).y));  // (still level with its X axis line)
+
+    // Into another drawing: its parameters come where it hasn't them, else are that drawing's.
+    Sketch other;
+    merge::paste(other, fragment, {0, 0});
+    REQUIRE(other.parameters().size() == 1);
+    CHECK(other.parameters()[0].expression == "30");
+    Sketch wider;
+    wider.setParameters({{"W", "50", 0, ""}});
+    const merge::Report w = merge::paste(wider, fragment, {0, 0});
+    CHECK(w.parameters == 0);
+    REQUIRE(solve(wider).ok);
+    const Id c0 = w.ids.at(inFragment.at(b.plate.corners[0])), c2 = w.ids.at(inFragment.at(b.plate.corners[2]));
+    CHECK(at(wider, c2).x - at(wider, c0).x == Approx(50));
+}

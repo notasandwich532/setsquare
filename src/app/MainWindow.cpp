@@ -22,6 +22,7 @@
 #include "ToolSearch.h"
 
 #include <core/Serialize.h>
+#include <core/Merge.h>
 #include <core/Transform.h>
 
 #include <QClipboard>
@@ -987,7 +988,7 @@ void MainWindow::copySelection()
 {
     std::vector<core::Id> items;
     for (core::Id id : m_view->selection()) {
-        if (m_doc->sketch().hasEntity(id) && !m_doc->sketch().isReference(id)) {
+        if (!m_doc->sketch().isReference(id)) {  // (geometry, texts, annotations, constraints...)
             items.push_back(id);
         }
     }
@@ -995,8 +996,14 @@ void MainWindow::copySelection()
         statusBar()->showMessage(tr("Nothing selected to copy"), 3000);
         return;
     }
-    const QByteArray json =
-        QByteArray::fromStdString(core::toJson(core::xform::extract(m_doc->sketch(), items), true));
+    QByteArray json;
+    try {
+        json = QByteArray::fromStdString(core::toJson(core::merge::extract(m_doc->sketch(), items), true));
+    }
+    catch (const core::SketchError&) {
+        statusBar()->showMessage(tr("Nothing selected to copy"), 3000);
+        return;
+    }
     auto* mime = new QMimeData;
     mime->setData(kSketchMime, json);
     mime->setText(QString::fromUtf8(json));  // pasteable into scripts: s.paste(text, at=...)
@@ -1022,8 +1029,9 @@ void MainWindow::pasteClipboard()
         statusBar()->showMessage(tr("The clipboard has no sketch geometry"), 3000);
         return;
     }
-    if (fragment.entities().empty()) {
-        return;
+    if (std::ranges::all_of(fragment.entities(), [&](const auto& kv) { return fragment.isReference(kv.first); })
+        && fragment.texts().empty() && fragment.drawnDimensions().empty() && fragment.images().empty()) {
+        return;  // (nothing in it but its origin and axes)
     }
     m_view->setPasteFragment(std::move(fragment));
     m_view->setTool(ToolKind::Paste);

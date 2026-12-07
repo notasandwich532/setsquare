@@ -1611,11 +1611,12 @@ void PasteTool::press(const ToolEvent& e)
         return;
     }
     const Vec2 at = view().snap(e.screen).pos;
-    std::map<Id, Id> made;
+    core::merge::Report made;
     if (view().tryEdit(QObject::tr("Paste"), [&](Editor& ed) { made = ed.paste(m_fragment, at); })) {
-        std::set<Id> pasted;
-        for (const auto& [from, to] : made) {
-            if (m_fragment.hasEntity(from)) {
+        // What was pasted (and what stands for its origin and axes), selected.
+        std::set<Id> pasted(made.standIns.begin(), made.standIns.end());
+        for (const auto& [from, to] : made.ids) {
+            if (m_fragment.hasEntity(from) || m_fragment.hasText(from) || m_fragment.hasDrawnDimension(from)) {
                 pasted.insert(to);
             }
         }
@@ -1626,6 +1627,6 @@ void PasteTool::press(const ToolEvent& e)
 
 void PasteTool::paintOverlay(QPainter& painter)
 {
-    drawGhost(view(), painter, [&](core::Sketch& s) { core::xform::paste(s, m_fragment, m_cursor.pos); });
+    drawGhost(view(), painter, [&](core::Sketch& s) { core::merge::paste(s, m_fragment, m_cursor.pos); });
     view().drawSnapMarker(painter, m_cursor);
 }

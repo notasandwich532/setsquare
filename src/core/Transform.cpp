@@ -475,37 +475,6 @@ void apply(Sketch& s, const std::vector<Id>& selection, const Affine& t)
     }
 }
 
-Sketch extract(const Sketch& from, const std::vector<Id>& selection)
-{
-    Sketch out;
-    copy(from, out, selection, Affine{});
-    return out;
-}
-
-Vec2 anchor(const Sketch& fragment)
-{
-    double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
-    for (const auto& [id, e] : fragment.entities()) {
-        if (const auto* p = std::get_if<Point>(&e.geom)) {
-            x0 = std::min(x0, p->x);
-            y0 = std::min(y0, p->y);
-            x1 = std::max(x1, p->x);
-            y1 = std::max(y1, p->y);
-        }
-    }
-    return x0 > x1 ? Vec2{} : Vec2{(x0 + x1) / 2, (y0 + y1) / 2};
-}
-
-std::map<Id, Id> paste(Sketch& to, const Sketch& fragment, Vec2 at)
-{
-    std::vector<Id> all;
-    for (const auto& [id, e] : fragment.entities()) {
-        all.push_back(id);
-    }
-    const Vec2 from = anchor(fragment);
-    return copy(fragment, to, all, Affine::translation(at.x - from.x, at.y - from.y));
-}
-
 std::map<Id, Id> mirror(Sketch& s, const std::vector<Id>& selection, Id line)
 {
     const Line axis = s.line(line);  // throws if it isn't a line
