@@ -322,3 +322,31 @@ TEST_CASE("SVG fill outlines stay exact where curves meet a hair apart", "[expor
     }
     CHECK(segments <= 4);  // (its three lines; not hundreds of points)
 }
+TEST_CASE("SVG fill outlines: a half circle closed by a line straight across stays a half circle", "[export][svg]")
+{
+    // The line's ends are both on the arc (and the outline has no points between them): the step
+    // between them is the line, not the rest of the circle.
+    Sketch s;
+    const Id c = s.addPoint(0, 0), p = s.addPoint(10, 0), q = s.addPoint(-10, 0);
+    s.addArc(c, p, q);  // (the top half)
+    s.addLine(q, p);
+    Fill f;
+    f.color = Color{0x33, 0x66, 0x99, 255};
+    f.seed = Point{0, 5};
+    f.layer = s.activeLayer();
+    s.addFill(f);
+    exporter::SvgOptions o;
+    o.undecorated = false;
+    const std::string svg = exporter::toSvg(s, o);
+    const size_t fill = svg.find("#336699");
+    REQUIRE(fill != std::string::npos);
+    const size_t start = svg.rfind("<path d=\"", fill);
+    const std::string path = svg.substr(start, fill - start);
+    INFO(path);
+    CHECK(path.find(" L") != std::string::npos);  // (the line across)
+    size_t arcs = 0;
+    for (size_t at = path.find(" A"); at != std::string::npos; at = path.find(" A", at + 1)) {
+        ++arcs;
+    }
+    CHECK(arcs <= 2);  // (the half circle: not the whole one, in thirds)
+}

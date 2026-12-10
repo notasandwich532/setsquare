@@ -204,6 +204,24 @@ std::optional<std::vector<Edge>> loopEdges(const std::vector<Vec2>& pts, const s
         std::ranges::set_intersection(a, b, std::back_inserter(out));
         return out;
     };
+    // The curves the outline runs along from point i to the next: those both are on, but where some
+    // of them pass through the middle of the step too, only those. (A line straight across from one
+    // end of an arc to the other: both ends are on the arc, but the step is along the line.)
+    auto step = [&](size_t i) {
+        const size_t j = (i + 1) % n;
+        std::vector<size_t> both = common(on[i], on[j]);
+        if (both.size() < 2) {
+            return both;
+        }
+        const Vec2 mid{(pts[i].x + pts[j].x) / 2, (pts[i].y + pts[j].y) / 2};
+        std::vector<size_t> through;
+        for (size_t c : both) {
+            if (near[c]->distance(mid) < kOn) {
+                through.push_back(c);
+            }
+        }
+        return through.empty() ? both : through;
+    };
 
     std::vector<Edge> edges;
     // A stretch along curve `c` through points idx (in order).
@@ -274,6 +292,13 @@ std::optional<std::vector<Edge>> loopEdges(const std::vector<Vec2>& pts, const s
             break;
         }
     }
+    for (size_t i = 0; i < n && first == n; ++i) {
+        // (Or where the steps either side of a point run along different curves.)
+        const std::vector<size_t> before = step((i + n - 1) % n), after = step(i);
+        if (!before.empty() && !after.empty() && common(before, after).empty()) {
+            first = i;
+        }
+    }
     if (first == n) {
         std::vector<size_t> all = on[0];
         for (size_t i = 1; i < n && !all.empty(); ++i) {
@@ -296,9 +321,11 @@ std::optional<std::vector<Edge>> loopEdges(const std::vector<Vec2>& pts, const s
     std::vector<size_t> along = on[first];
     for (size_t k = 1; k <= n; ++k) {
         const size_t j = (first + k) % n;
-        std::vector<size_t> both = common(along, on[j]);
-        if (both.empty()) {
-            // It may be the corner where this curve ends, a hair off it: on it too, then.
+        const std::vector<size_t> into = step((j + n - 1) % n);
+        std::vector<size_t> both = common(along, into.empty() ? on[j] : into);
+        if (both.empty() && into.empty()) {
+            // It may be the corner where this curve ends, a hair off it: on it too, then. (Not
+            // where the step there is along some other curve: that's where this one ends.)
             for (size_t c : along) {
                 if (near[c]->distance(pts[j]) < corner) {
                     both.push_back(c);
@@ -317,7 +344,7 @@ std::optional<std::vector<Edge>> loopEdges(const std::vector<Vec2>& pts, const s
         }
         add(run, along.front());
         const size_t last = run.back();
-        along = common(on[last], on[j]);
+        along = step(last);
         if (along.empty()) {
             // The corner between them a hair off one of them: the next point's curve that passes
             // that close to it, or the corner's curve that passes that close to the next point.
