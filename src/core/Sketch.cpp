@@ -1997,7 +1997,18 @@ void Sketch::setPage(std::optional<Page> page)
         throw SketchError("a page's width and height must be more than 0");
     }
     m_page = std::move(page);
+    if (m_page) {
+        m_background.reset();  // (the page has its own colour)
+    }
     syncPageFrame();
+}
+
+std::optional<Color> Sketch::paperColor() const
+{
+    if (m_page) {
+        return m_page->hasColor ? std::optional<Color>(m_page->color) : std::nullopt;
+    }
+    return m_background;
 }
 
 void Sketch::syncPageFrame()
@@ -2575,6 +2586,7 @@ void Sketch::clear()
     m_drawnDimensions.clear();
     m_dimensionDecimals = 2;
     m_page.reset();
+    m_background.reset();
     m_sublayers = {{1, "Sublayer 1", true, 1}};
     m_activeSublayer = 1;
     m_layers = {{1, "Layer 1", true, 1}};

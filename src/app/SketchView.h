@@ -283,6 +283,13 @@ private:
     bool paintOverview();  // (a strip of it; true once it's all done)
     bool overviewCurrent() const;  // (made of the drawing as it is, as the picture is)
     QRectF drawingExtent() const;  // in world units: all of it, the origin and page too
+    // In world units: what presentation view shows (no construction, hidden layers, origin or
+    // page); empty with nothing. Remembered for the document as it is (bands paint at once).
+    QRectF presentedExtent() const;
+    void drawBackground(QPainter& painter) const;  // (no page: its background colour, if any)
+    QRectF measureExtent(bool presented) const;
+    mutable std::mutex m_presentedMutex;
+    mutable std::optional<std::pair<quint64, QRectF>> m_presented;  // (the document stamp it's of)
     // The part of the canvas (widget coordinates) painter paints: the whole, or a band.
     QRectF shownArea(const QPainter& painter) const;
     class QThreadPool* m_painters = nullptr;

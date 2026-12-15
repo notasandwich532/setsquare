@@ -1400,28 +1400,61 @@ void SketchView::deleteSelection()
 
 QRectF SketchView::drawingExtent() const
 {
+    return measureExtent(false);
+}
+
+QRectF SketchView::presentedExtent() const
+{
+    std::lock_guard lock(m_presentedMutex);
+    if (!m_presented || m_presented->first != m_documentStamp) {
+        m_presented = {m_documentStamp, measureExtent(true)};
+    }
+    return m_presented->second;
+}
+
+QRectF SketchView::measureExtent(bool presented) const
+{
     const core::Sketch& s = m_doc.sketch();
-    double minX = 0, minY = 0, maxX = 0, maxY = 0;  // always include the origin
+    // All of it: the origin always in. Presented: only what presentation view draws.
+    double minX = 0, minY = 0, maxX = 0, maxY = 0;
+    bool any = !presented;
+    if (presented) {
+        minX = minY = 1e300;
+        maxX = maxY = -1e300;
+    }
     auto include = [&](core::Vec2 p) {
         minX = std::min(minX, p.x);
         minY = std::min(minY, p.y);
         maxX = std::max(maxX, p.x);
         maxY = std::max(maxY, p.y);
+        any = true;
     };
+    std::set<core::Id> hidden;
+    if (presented) {
+        for (const core::Layer& l : s.layers()) {
+            if (!l.visible) {
+                hidden.insert(l.id);
+            }
+        }
+    }
+    auto shown = [&](core::Id id) { return hidden.empty() || !hidden.contains(s.layerOf(id)); };
     for (const auto& [id, e] : s.entities()) {
-        if (s.isReference(id)) {
+        if (s.isReference(id) || (presented && (e.construction || e.kind() == core::EntityKind::Point || !shown(id)))) {
             continue;
         }
         for (const core::Vec2& p : core::sample(s, id, 32)) {
             include(p);
         }
     }
-    if (const auto& page = s.page()) {
+    if (const auto& page = s.page(); page && !presented) {
         const std::array<double, 4> r = page->rect();
         include({r[0], r[1]});
         include({r[2], r[3]});
     }
     for (const auto& [id, c] : s.constraints()) {
+        if (presented) {
+            break;  // (dimensions aren't shown in presentation view)
+        }
         if (core::isDimension(c.type)) {
             if (const core::DimensionLayout L = core::layoutDimension(s, c); L.valid) {
                 include(L.label);  // dimensions often sit outside the geometry
@@ -1429,7 +1462,7 @@ QRectF SketchView::drawingExtent() const
         }
     }
     for (const auto& [id, t] : s.texts()) {
-        if (!s.hasEntity(t.anchor)) {
+        if (!s.hasEntity(t.anchor) || (presented && !shown(id))) {
             continue;
         }
         for (const auto& contour : t.shape) {
@@ -1440,6 +1473,9 @@ QRectF SketchView::drawingExtent() const
         }
     }
     for (const auto& [id, d] : s.drawnDimensions()) {
+        if (presented && !shown(id)) {
+            continue;
+        }
         const core::annotation::Graphics g = core::annotation::graphics(s, d);
         if (!g.valid) {
             continue;
@@ -1464,6 +1500,9 @@ QRectF SketchView::drawingExtent() const
                          g.text.at.y + along * std::sin(angle) + up * std::cos(angle)});
             }
         }
+    }
+    if (!any) {
+        return {};
     }
     return QRectF(QPointF(minX, minY), QPointF(maxX, maxY));
 }
@@ -1941,6 +1980,9 @@ void SketchView::drawPage(QPainter& painter) const
 {
     const auto& page = m_doc.sketch().page();
     if (!page) {
+        if (m_presentation) {
+            drawBackground(painter);
+        }
         return;
     }
     const std::array<double, 4> r = page->rect();
@@ -1966,6 +2008,62 @@ void SketchView::drawPage(QPainter& painter) const
     painter.setPen(QPen(QColor(0x8a, 0x92, 0x9c), 1.0));
     painter.setBrush(Qt::NoBrush);
     painter.drawRect(sheet);
+}
+
+void SketchView::drawBackground(QPainter& painter) const
+{
+    // No page, but a background colour: a sheet of it round what's drawn (and the export's
+    // margin), its edges fading out into the grid.
+    const auto& background = m_doc.sketch().background();
+    if (!background) {
+        return;
+    }
+    const QRectF extent = presentedExtent();
+    if (extent.isNull()) {
+        return;
+    }
+    const double across = std::max(extent.width(), extent.height());
+    const double fadeWorld = std::clamp(0.2 * across, 10.0, 100.0);  // mm
+    const double pad = std::max(2.0, 0.25 * fadeWorld);              // solid round it: the export's margin at least
+    const QRectF solid = QRectF(toScreen({extent.left() - pad, extent.bottom() + pad}),
+                                toScreen({extent.right() + pad, extent.top() - pad}))
+                             .normalized();
+    const double f = std::max(fadeWorld * m_zoom, 12.0);  // (pixels: some fade however far out)
+    const QColor full(background->r, background->g, background->b, background->a);
+    QColor none = full;
+    none.setAlpha(0);
+    // Eased out: a smooth step from the colour to nothing.
+    auto stops = [&](QGradient& g) {
+        constexpr int kSteps = 8;
+        for (int i = 0; i <= kSteps; ++i) {
+            const double t = static_cast<double>(i) / kSteps;
+            QColor c = full;
+            c.setAlphaF(full.alphaF() * (1.0 - t * t * (3.0 - 2.0 * t)));
+            g.setColorAt(t, c);
+        }
+    };
+    painter.save();
+    // Nine pieces sharing their edges exactly: without antialiasing they tile with no seams.
+    painter.setRenderHint(QPainter::Antialiasing, false);
+    painter.setPen(Qt::NoPen);
+    painter.fillRect(solid, full);
+    const double l = solid.left(), t = solid.top(), r = solid.right(), b = solid.bottom();
+    auto strip = [&](const QRectF& rect, QPointF from, QPointF to) {
+        QLinearGradient g(from, to);
+        stops(g);
+        painter.fillRect(rect, g);
+    };
+    strip(QRectF(QPointF(l, t - f), QPointF(r, t)), {l, t}, {l, t - f});
+    strip(QRectF(QPointF(l, b), QPointF(r, b + f)), {l, b}, {l, b + f});
+    strip(QRectF(QPointF(l - f, t), QPointF(l, b)), {l, t}, {l - f, t});
+    strip(QRectF(QPointF(r, t), QPointF(r + f, b)), {r, t}, {r + f, t});
+    for (const QPointF corner : {QPointF(l, t), QPointF(r, t), QPointF(l, b), QPointF(r, b)}) {
+        QRadialGradient g(corner, f);
+        stops(g);
+        const QPointF out(corner.x() == l ? l - f : r + f, corner.y() == t ? t - f : b + f);
+        painter.fillRect(QRectF(corner, out).normalized(), g);
+    }
+    painter.restore();
 }
 
 void SketchView::setShowStats(bool show)
@@ -2323,7 +2421,7 @@ void SketchView::drawSketch(QPainter& painter, core::Id only) const
 
     // Layer by layer, from the bottom: fills, strokes, texts, then the geometry.
     // Presentation view on coloured paper: plain geometry and text in black, as exported.
-    const bool onPaper = m_presentation && sketch.page() && sketch.page()->hasColor;
+    const bool onPaper = m_presentation && sketch.paperColor().has_value();
     for (auto layerIt = sketch.layers().rbegin(); layerIt != sketch.layers().rend(); ++layerIt) {
     const core::Id layer = layerIt->id;
     if (!layerIt->visible) {

@@ -160,8 +160,9 @@ public:
     // Reference images. Recorded as s.image(...) / s.edit_image(...).
     core::Id addImage(const core::Image& image);
     void setImage(const core::Image& image);
-    // The page (none: no page). Recorded as s.set_page(...) / s.clear_page().
-    void setPage(const std::optional<core::Page>& page);
+    // The page (none: no page, with the background colour behind the drawing, if any). Recorded
+    // as s.set_page(...) / s.clear_page(color=...).
+    void setPage(const std::optional<core::Page>& page, std::optional<core::Color> background = std::nullopt);
     static QString pageCall(const core::Page& page);
     // Text at t.anchor (an existing point); its letter shapes are made here from its settings.
     core::Id text(core::Text t);

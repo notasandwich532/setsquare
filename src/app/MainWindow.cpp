@@ -566,15 +566,16 @@ void MainWindow::insertImage(const QString& given)
 
 void MainWindow::pageSetup()
 {
-    PageSetupDialog dialog(m_doc->sketch().page(), this);
+    PageSetupDialog dialog(m_doc->sketch().page(), m_doc->sketch().background(), this);
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
     const std::optional<core::Page> page = dialog.page();
-    if (page == m_doc->sketch().page()) {
+    const std::optional<core::Color> background = dialog.background();
+    if (page == m_doc->sketch().page() && background == m_doc->sketch().background()) {
         return;
     }
-    m_view->tryEdit(tr("Page setup"), [&](Editor& ed) { ed.setPage(page); });
+    m_view->tryEdit(tr("Page setup"), [&](Editor& ed) { ed.setPage(page, background); });
     m_view->fitAll();
 }
 

@@ -2580,12 +2580,24 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "'portrait' (the default) or 'landscape'), or width= and height= in mm. origin: where the sketch origin "
            "is on it, 'bottom_left' (the default), 'center' or 'top_left'. color: the paper's colour (default: none). "
            "The SVG export is then the page.")
-        .def("clear_page", [](const SketchH&) {
+        .def("clear_page", [](const SketchH&, py::object color) {
+            std::optional<core::Color> background;
+            if (!color.is_none()) {
+                background = colorArg(color);
+            }
             editReturningId("Page", [&](Editor& ed) {
-                ed.setPage(std::nullopt);
+                ed.setPage(std::nullopt, background);
                 return kNoId;
             });
-        }, "No page: the drawing on an endless canvas (exports fit round it).")
+        }, py::arg("color") = py::none(),
+           "No page: the drawing on an endless canvas (exports fit round it). color: the background behind the "
+           "drawing (default: none): in presentation view a sheet round what's drawn, fading into the grid; "
+           "exports are filled with it.")
+        .def_property_readonly("background", [](const SketchH&) -> py::object {
+            const auto c = sketch().paperColor();
+            return c ? py::cast(c->hex()) : py::none();
+        }, "What the drawing is on: the page's colour, or with no page the background colour (see clear_page); "
+           "None: nothing.")
         .def_property_readonly("texts", [](const SketchH&) {
             std::vector<Id> ids;
             for (const auto& [id, t] : sketch().texts()) {

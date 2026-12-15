@@ -6,6 +6,8 @@
 #include "Snapshot.h"
 
 #include <core/Builders.h>
+#include <core/Export.h>
+#include <core/Serialize.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -108,4 +110,68 @@ TEST_CASE("The page on the canvas: undoable, fitted to, drawn", "[page]")
 
     doc.undo();
     CHECK(!doc.sketch().page());
+}
+
+TEST_CASE("No page, a background colour: a sheet round the drawing in presentation view, exports filled", "[page]")
+{
+    {
+        // Page Setup: the paper colour with no page is the background.
+        PageSetupDialog dialog(std::nullopt);
+        CHECK(child<QCheckBox>(dialog, "pageHasColor")->isEnabled());
+        CHECK(!dialog.background());
+        child<QCheckBox>(dialog, "pageHasColor")->setChecked(true);
+        CHECK(!dialog.page());
+        REQUIRE(dialog.background());
+        CHECK(*dialog.background() == Color{0xff, 0xff, 0xff, 255});
+        // A page chosen: its own colour, no background.
+        auto* size = child<QComboBox>(dialog, "pageSize");
+        size->setCurrentIndex(size->findData(QStringLiteral("A4")));
+        CHECK(!dialog.background());
+        CHECK(dialog.page()->hasColor);
+    }
+    {
+        PageSetupDialog dialog(std::nullopt, Color{0x10, 0x20, 0x30, 255});
+        CHECK(child<QCheckBox>(dialog, "pageHasColor")->isChecked());
+        CHECK(*dialog.background() == Color{0x10, 0x20, 0x30, 255});
+    }
+
+    Document doc;
+    SketchView view(doc);
+    view.resize(800, 600);
+    view.show();
+    doc.modify("shape", [](Sketch& s) {
+        const Id a = s.addPoint(40, 40);
+        build::rectangle(s, a, s.addPoint(100, 80));
+    });
+    const Color white{0xff, 0xff, 0xff, 255};
+    REQUIRE(view.tryEdit("background", [&](Editor& ed) { ed.setPage(std::nullopt, white); }));
+    CHECK(doc.sketch().background() == white);
+    CHECK(doc.sketch().paperColor() == white);
+
+    view.fitAll();
+    // Sketching: no sheet.
+    CHECK(view.grab().toImage().pixelColor(view.toScreen({70, 60}).toPoint()).red() < 128);
+    view.setPresentation(true);
+    const QImage image = view.grab().toImage();
+    CHECK(image.pixelColor(view.toScreen({70, 60}).toPoint()).red() > 240);  // inside the drawing
+    CHECK(image.pixelColor(view.toScreen({39, 39}).toPoint()).red() > 240);  // just round it
+    CHECK(image.pixelColor(view.toScreen({5, 5}).toPoint()).red() < 128);    // well away: the grid
+    saveSnapshot(view, "_background");
+
+    // Saved and loaded; exported as a rectangle under everything.
+    const Sketch loaded = fromJson(toJson(doc.sketch()));
+    CHECK(loaded.background() == white);
+    const std::string svg = exporter::toSvg(doc.sketch());
+    CHECK(svg.find("<rect id=\"background\"") != std::string::npos);
+    CHECK(svg.find("fill=\"#ffffff\"") != std::string::npos);
+
+    // A page has its own colour: the background goes.
+    REQUIRE(view.tryEdit("page", [&](Editor& ed) { ed.setPage(Page{}); }));
+    CHECK(!doc.sketch().background());
+    CHECK(!doc.sketch().paperColor());
+    doc.undo();
+    CHECK(doc.sketch().background() == white);
+    doc.undo();
+    CHECK(!doc.sketch().background());
+    CHECK(exporter::toSvg(doc.sketch()).find("<rect") == std::string::npos);
 }

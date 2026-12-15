@@ -12,15 +12,18 @@ class QDoubleSpinBox;
 class QToolButton;
 
 // File > Page Setup: no page, or a standard size (A0..A5, Letter, Legal, Tabloid) or a custom one,
-// portrait or landscape; where the sketch origin is on it; and the paper's colour (optional).
+// portrait or landscape; where the sketch origin is on it; and the paper's colour (optional). With
+// no page, that colour is the background behind the drawing.
 class PageSetupDialog : public QDialog
 {
     Q_OBJECT
 
 public:
-    PageSetupDialog(const std::optional<core::Page>& page, QWidget* parent = nullptr);
+    PageSetupDialog(const std::optional<core::Page>& page, std::optional<core::Color> background = std::nullopt,
+                    QWidget* parent = nullptr);
 
     std::optional<core::Page> page() const;  // as set up (none: no page)
+    std::optional<core::Color> background() const;  // with no page: the colour behind the drawing (if any)
 
 private:
     void update();  // inputs enabled and filled in to match the size chosen

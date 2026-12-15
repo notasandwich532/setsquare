@@ -796,12 +796,16 @@ std::string writeSvg(const Sketch& s, const SvgOptions& o, SvgPieces* pieces)
     // The drawing goes in after the gradients it uses (collected as it's written).
     const std::string head = out.str();
     out.str({});
-    if (page && page->hasColor) {
-        // The paper, under everything.
-        out << "  <rect id=\"page\" x=\"0\" y=\"0\" width=\"" << num(width) << "\" height=\"" << num(height)
-            << "\" fill=\"" << rgb(page->color) << '"';
-        if (page->color.a != 255) {
-            out << " fill-opacity=\"" << num(page->color.a / 255.0) << '"';
+    // The paper, under everything: the page's colour, or with no page the background's (filling
+    // what's exported: the drawing and its margin).
+    const std::optional<Color> paper = page                     ? (page->hasColor ? std::optional<Color>(page->color) : std::nullopt)
+                                       : !o.canvas && !s.page() ? s.background()
+                                                                : std::nullopt;
+    if (paper) {
+        out << "  <rect id=\"" << (page ? "page" : "background") << "\" x=\"0\" y=\"0\" width=\"" << num(width)
+            << "\" height=\"" << num(height) << "\" fill=\"" << rgb(*paper) << '"';
+        if (paper->a != 255) {
+            out << " fill-opacity=\"" << num(paper->a / 255.0) << '"';
         }
         out << " stroke=\"none\"/>\n";
     }

@@ -374,6 +374,8 @@ doc.export_dxf(path, styles=True, construction=False, fills=True)  # exact geome
 doc.export_pdf(path, fills=True, undecorated=True, construction=False, margin=2)  # the page, true size; text selectable
 #   (text_as_outlines=True on any of them: text as its letters' shapes)
 doc.to_svg(...), doc.to_dxf(...)                       # the same, as strings
+s.set_page("A4", orientation="landscape", color="#ffffff")  # a page (s.page: it, or None)
+s.clear_page(color="#ffffff")   # no page; color: a background round the drawing (s.background)
 doc.history      # the commands that built the sketch, one per edit (saved in the .setsq; undo
                  # takes commands off); run them in a new sketch to rebuild it
 doc.to_json()

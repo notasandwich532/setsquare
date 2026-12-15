@@ -681,6 +681,9 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
         }
         doc["page"] = std::move(p);
     }
+    else if (const auto& background = sketch.background()) {
+        doc["background"] = background->hex();
+    }
     if (history && !history->empty()) {
         doc["history"] = *history;
         doc["recorder"] = recorder;
@@ -759,6 +762,13 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
                 page.hasColor = Color::fromHex(j.at("color").get<std::string>(), page.color);
             }
             loadedPage = page;  // (set once the geometry's in: its frame is some of it)
+        }
+        std::optional<Color> background;
+        if (!loadedPage && doc.contains("background")) {
+            Color c;
+            if (Color::fromHex(doc.at("background").get<std::string>(), c)) {
+                background = c;
+            }
         }
         // Points first, so curves can refer to them regardless of order in the file.
         std::vector<Entity> curves;
@@ -947,6 +957,7 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
         }
         // Last: setting the page puts its frame (loaded with the geometry) where the page is.
         sketch.setPage(loadedPage);
+        sketch.setBackground(background);
         // Parameters, worked out (their values aren't saved: they're what their expressions say).
         std::vector<Parameter> params;
         for (const json& j : doc.value("parameters", json::array())) {

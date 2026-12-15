@@ -503,6 +503,9 @@ Files with Setsquare sets up double-clicking.
 
 **Page Setup** gives the drawing a page (A0 to A5, Letter, Legal, Tabloid or custom), portrait or
 landscape, with or without a paper colour. The page's frame can be snapped and constrained to.
+With no page (an endless canvas), the paper colour is a background: presentation view shows it as
+a sheet round what's drawn, fading out into the grid, and exports are filled with it. Handy for
+templates to print and cut out.
 
 ### Import (`Ctrl+I`)
 

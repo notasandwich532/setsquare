@@ -1324,10 +1324,19 @@ QString Editor::pageCall(const core::Page& p)
     return QStringLiteral("s.set_page(%1)").arg(args.join(QStringLiteral(", ")));
 }
 
-void Editor::setPage(const std::optional<core::Page>& page)
+void Editor::setPage(const std::optional<core::Page>& page, std::optional<core::Color> background)
 {
     m_sketch.setPage(page);
-    log(page ? pageCall(*page) : QStringLiteral("s.clear_page()"));
+    m_sketch.setBackground(page ? std::nullopt : background);
+    if (page) {
+        log(pageCall(*page));
+    }
+    else if (background) {
+        log(QStringLiteral("s.clear_page(color=\"%1\")").arg(QString::fromStdString(background->hex())));
+    }
+    else {
+        log(QStringLiteral("s.clear_page()"));
+    }
 }
 
 void Editor::breakLink(const std::vector<Id>& items)

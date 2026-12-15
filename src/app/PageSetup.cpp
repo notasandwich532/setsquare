@@ -21,7 +21,8 @@ const QString kNone = QStringLiteral("none");
 const QString kCustom = QStringLiteral("custom");
 }  // namespace
 
-PageSetupDialog::PageSetupDialog(const std::optional<core::Page>& page, QWidget* parent)
+PageSetupDialog::PageSetupDialog(const std::optional<core::Page>& page, std::optional<core::Color> background,
+                                 QWidget* parent)
     : QDialog(parent)
 {
     setObjectName(QStringLiteral("pageSetupDialog"));
@@ -67,7 +68,8 @@ PageSetupDialog::PageSetupDialog(const std::optional<core::Page>& page, QWidget*
     colorLayout->setContentsMargins(0, 0, 0, 0);
     m_hasColor = new QCheckBox(tr("Coloured"), colorRow);
     m_hasColor->setObjectName(QStringLiteral("pageHasColor"));
-    m_hasColor->setToolTip(tr("Off: no paper colour (the SVG has a transparent background)"));
+    m_hasColor->setToolTip(tr("Off: no paper colour (the SVG has a transparent background). With no page: "
+                              "the colour behind the drawing, shown round what's drawn in presentation view"));
     m_colorButton = new QToolButton(colorRow);
     m_colorButton->setObjectName(QStringLiteral("pageColor"));
     m_colorButton->setIconSize(QSize(28, 14));
@@ -97,6 +99,10 @@ PageSetupDialog::PageSetupDialog(const std::optional<core::Page>& page, QWidget*
         m_size->setCurrentIndex(0);
         m_width->setValue(210.0);
         m_height->setValue(297.0);
+        m_hasColor->setChecked(background.has_value());
+        if (background) {
+            m_color = *background;
+        }
     }
     m_updating = false;
     setColor(m_color);
@@ -163,8 +169,6 @@ void PageSetupDialog::update()
     m_width->setEnabled(custom);
     m_height->setEnabled(custom);
     m_origin->setEnabled(!none);
-    m_hasColor->setEnabled(!none);
-    m_colorButton->setEnabled(!none);
 }
 
 std::optional<core::Page> PageSetupDialog::page() const
@@ -189,4 +193,12 @@ std::optional<core::Page> PageSetupDialog::page() const
     p.hasColor = m_hasColor->isChecked();
     p.color = m_color;
     return p;
+}
+
+std::optional<core::Color> PageSetupDialog::background() const
+{
+    if (m_size->currentData().toString() != kNone || !m_hasColor->isChecked()) {
+        return std::nullopt;
+    }
+    return m_color;
 }

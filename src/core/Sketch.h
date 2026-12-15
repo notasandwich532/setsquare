@@ -685,6 +685,13 @@ public:
     // --- page ---
     const std::optional<Page>& page() const { return m_page; }
     void setPage(std::optional<Page> page);  // throws unless its size is positive
+    // With no page (an endless canvas): the colour behind the drawing, if any. Presentation view
+    // shows it as a sheet round what's drawn, fading into the grid; exports fill their background
+    // with it. Kept only while there's no page (a page has its own colour).
+    const std::optional<Color>& background() const { return m_background; }
+    void setBackground(std::optional<Color> color) { m_background = color; }
+    // What the drawing is on: the page's colour, or with no page the background; none: nothing.
+    std::optional<Color> paperColor() const;
 
     // --- projections ---
     // Copies `source` (an entity in another layer, with the points it's built on) into the active
@@ -809,6 +816,7 @@ private:
     void tidyFolders();  // each folder's layers one run (the first, if not); empty folders gone
     size_t layerIndex(Id layer) const;
     std::optional<Page> m_page;
+    std::optional<Color> m_background;  // (no page only)
     Id m_nextId = 1;
     Id m_origin = kNoId;
     std::array<Id, 2> m_axes{kNoId, kNoId};
