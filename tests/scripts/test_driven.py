@@ -37,3 +37,14 @@ bottom.value = 120
 assert abs(s.parameter("top") - 120) < 1e-6
 assert abs([c for c in s.constraints if c.expression == "top / 4"][0].value - 30) < 1e-6
 print("ok")
+
+# (Found hunting bugs.) A driven parameter's dimension deleted: a plain value, at once.
+r2 = s.rectangle((0, 300), (40, 320))
+s.distance(r2[0], value=40)
+d2 = s.distance(r2[2])
+assert d2.driven
+d2.to_parameter("gone")
+s.delete(d2)
+p = [p for p in s.parameters if p.name == "gone"][0]
+assert p.expression != "" and abs(p.value - s.parameter("gone")) < 1e-9, (p.expression, p.value)
+print("ok, deleted")

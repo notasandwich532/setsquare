@@ -977,6 +977,9 @@ void Document::dragMove(double dx, double dy, double angle, core::Vec2 about)
             if (m_sketch.hasText(id)) {
                 core::Text onPoint = m_sketch.text(id);
                 onPoint.angle = was + angle;
+                if (std::abs(std::remainder(angle, 360.0)) > 1e-9) {
+                    onPoint.settings.erase("angle");  // (turned: no longer what a parameter says)
+                }
                 m_sketch.setText(onPoint);  // (its letters are the same: they're drawn turned)
             }
         }

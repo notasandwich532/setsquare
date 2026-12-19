@@ -10,6 +10,7 @@
 #include "ParametersPanel.h"
 #include "PythonHost.h"
 #include "SketchView.h"
+#include "TextShapes.h"
 
 #include <core/Builders.h>
 #include <core/Parameters.h>
@@ -380,4 +381,57 @@ TEST_CASE("Offset panel: a distance typed as a parameter follows it", "[paramete
     CHECK(doc.sketch().constraint(k).settings.at("distance") == "gap");
     REQUIRE(doc.setParameter("gap", "7", &error));
     CHECK(doc.sketch().constraint(k).value == Approx(7.0));
+}
+
+
+TEST_CASE("The history rebuilds driven dimensions and parameters, text parameters and text sizes", "[parameters]")
+{
+    Fixture f;
+    const int start = static_cast<int>(f.doc.history().size());
+    QString error;
+    REQUIRE(f.doc.setParameter("part", "\"Flange\"", &error));
+    REQUIRE(f.doc.setParameter("h", "4", &error));
+    // The top side: held by the rectangle already, so added driven; then a driven parameter.
+    const Id top = f.doc.addConstraint(ConstraintType::Distance, {f.rect.sides[2]}, 100.0, &error);
+    REQUIRE(top != kNoId);
+    REQUIRE(f.doc.sketch().constraint(top).driven);
+    REQUIRE(f.doc.dimensionToParameter(top, "span", &error));
+    const Id side = f.doc.addConstraint(ConstraintType::Distance, {f.rect.sides[1]}, 50.0, &error);
+    REQUIRE(f.doc.setDimensionExpression(side, "span / 4", &error));
+    REQUIRE(f.doc.setDimensionExpression(f.width, "120 / 2 * 3", &error));
+    f.doc.edit("text", [&](Editor& ed) {
+        Text t;
+        t.text = "$part ${span}";
+        t.font = textshapes::defaultFamily().toStdString();
+        t.anchor = ed.sketch().line(f.rect.sides[0]).p1;
+        t.settings["height"] = "h * 2";
+        ed.text(t);
+    });
+    const QStringList lines = f.doc.history().mid(start);
+
+    Document replay;
+    replay.modify("rectangle", [&](Sketch& s) {
+        const build::Rectangle r = build::rectangle(s, s.addPoint(0, 0), s.addPoint(100, 50));
+        s.addConstraint(ConstraintType::Distance, {r.sides[0]}, 100);
+    });
+    script::setDocument(&replay);
+    const script::RunResult r = script::runConsole(lines.join('\n'));
+    script::setDocument(nullptr);
+    INFO(lines.join('\n').toStdString());
+    INFO(r.error.toStdString());
+    REQUIRE(r.ok);
+    const Sketch& a = f.doc.sketch();
+    const Sketch& b = replay.sketch();
+    REQUIRE(b.parameters().size() == a.parameters().size());
+    for (size_t i = 0; i < a.parameters().size(); ++i) {
+        CHECK(b.parameters()[i].name == a.parameters()[i].name);
+        CHECK(b.parameters()[i].expression == a.parameters()[i].expression);
+        CHECK(b.parameters()[i].value == Approx(a.parameters()[i].value));
+        CHECK(b.parameters()[i].text == a.parameters()[i].text);
+        CHECK((b.parameters()[i].source != kNoId) == (a.parameters()[i].source != kNoId));
+    }
+    REQUIRE(b.texts().size() == 1);
+    CHECK(b.texts().begin()->second.settings == a.texts().begin()->second.settings);
+    CHECK(b.texts().begin()->second.height == Approx(8.0));
+    CHECK(f.length(f.rect.sides[1]) == Approx(45.0));  // span 180 / 4
 }

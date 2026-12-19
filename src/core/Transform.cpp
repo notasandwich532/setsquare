@@ -273,6 +273,17 @@ Text copyText(const Text& source, const std::map<Id, Id>& map, const Affine& t)
             x.align = TextAlign::Left;
         }
     }
+    // Sizes and angle worked out from parameters (Text::settings) that this changed: no longer what
+    // their expressions say, so plain values (as a scaled dimension's are).
+    if (x.height != source.height) {
+        x.settings.erase("height");
+    }
+    if (x.minThickness != source.minThickness) {
+        x.settings.erase("min_thickness");
+    }
+    if (std::abs(std::remainder(x.angle - source.angle, 360.0)) > 1e-9) {
+        x.settings.erase("angle");
+    }
     x.layoutKey = 0;  // (made afresh: see textshapes::update)
     return x;
 }

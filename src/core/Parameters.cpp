@@ -103,6 +103,11 @@ std::string walk(const std::string& s, bool unescape, const RefFn& ref)
 // A number in a text: as the drawing's dimensions round it, without trailing zeros.
 std::string shownNumber(const Sketch& sketch, double v)
 {
+    if (!std::isfinite(v) || std::abs(v) >= 1e15) {
+        char huge[32];
+        std::snprintf(huge, sizeof huge, "%g", v);  // (too long written out)
+        return huge;
+    }
     char text[64];
     std::snprintf(text, sizeof text, "%.*f", std::max(0, sketch.dimensionDecimals()), v);
     std::string out = text;
@@ -130,7 +135,7 @@ std::string unquoted(const Parameter& p)
 {
     const std::string& e = p.expression;
     if (e.size() < 2 || e.back() != '"') {
-        throw SketchError(p.name + ": a text parameter's value goes in double quotes, \"like this\"");
+        throw SketchError("a text parameter's value goes in double quotes, \"like this\"");  // (named by update)
     }
     return e.substr(1, e.size() - 2);
 }
@@ -291,6 +296,9 @@ void update(Sketch& sketch, bool features)
     for (Text& t : resized) {
         sketch.setText(std::move(t));
     }
+    if (!resized.empty()) {
+        feature::syncPatternTexts(sketch);  // (patterns' copies of them, as they are now: turned with them)
+    }
 
     // Patterns' and offsets' settings. (A pattern given a new count is made again, with a new id.)
     if (!features) {
@@ -383,7 +391,11 @@ bool measure(Sketch& sketch)
     bool stale = false, changed = false;
     std::vector<Parameter> all = sketch.parameters();
     for (Parameter& p : all) {
-        if (p.source == kNoId || !sketch.hasConstraint(p.source) || !sketch.constraint(p.source).driven) {
+        if (p.source == kNoId) {
+            continue;
+        }
+        if (!sketch.hasConstraint(p.source) || !sketch.constraint(p.source).driven) {
+            stale = true;  // (its dimension gone, or driving now: update makes it an ordinary one)
             continue;
         }
         const double now = sketch.constraint(p.source).value;

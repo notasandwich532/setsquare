@@ -313,13 +313,17 @@ QString SketchView::formatDimension(const core::Constraint& c) const
     QString worked = c.expression.empty() ? QString() : QStringLiteral("\u0192 ");
     // Tied to a parameter by name (set by it, or a driven one measuring it): the name shows.
     const core::Sketch& sketch = m_doc.sketch();
-    for (const core::Parameter& p : sketch.parameters()) {
-        const bool measures = c.driven && c.id != core::kNoId && p.source == c.id;
-        const bool setBy = !c.driven && !c.expression.empty() && core::parameters::find(sketch, c.expression) >= 0
-                           && core::parameters::find(sketch, c.expression) == core::parameters::find(sketch, p.name);
-        if (measures || setBy) {
-            worked = QString::fromStdString(p.name) + QStringLiteral(" = ");
-            break;
+    if (c.driven && c.id != core::kNoId) {
+        for (const core::Parameter& p : sketch.parameters()) {
+            if (p.source == c.id) {
+                worked = QString::fromStdString(p.name) + QStringLiteral(" = ");
+                break;
+            }
+        }
+    }
+    else if (!c.expression.empty() && !sketch.parameters().empty()) {
+        if (const int at = core::parameters::find(sketch, c.expression); at >= 0) {
+            worked = QString::fromStdString(sketch.parameters()[static_cast<size_t>(at)].name) + QStringLiteral(" = ");
         }
     }
     double value = c.value;

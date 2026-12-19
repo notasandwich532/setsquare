@@ -51,3 +51,18 @@ s.edit_text(big, height=5)                                 # a number: a plain v
 s.parameter("size", 20)
 assert abs(big.height - 5) < 1e-9
 print("ok, sizes")
+# (Found hunting bugs.) Huge numbers shown short; a turned text stays turned; patterns' copies of a
+# text follow its angle.
+s.parameter("huge", "1e300")
+assert s.text("$huge", (0, 90), 5).shown == "1e+300"
+s.parameter("ang", 30)
+turned = s.text("T", (0, 100), 5, angle="ang")
+s.move([turned], 0, 0, angle=90, about=(0, 100))
+s.parameter("ang", 45)
+assert abs(turned.angle - 120) < 1e-9, turned.angle
+x = s.text("X", (50, 200), 5, angle="ang")
+s.circular_pattern([x], s.point(0, 200), count=4)
+s.parameter("ang", 10)
+angles = sorted(round(t.angle % 360, 6) for t in s.texts if t.text == "X")
+assert angles == [10, 100, 190, 280], angles
+print("ok, found")
