@@ -114,7 +114,10 @@ s.horizontal_distance(p, q)   s.vertical_distance(l)
 s.radius(arc)                 s.diameter(circle, value=12)
 s.angle(l1, l2, value=30)     # degrees, from l1 to l2
 d.value = 40                  # re-solves; ValueError if impossible
+d.value = "120 / 3"           # a sum: kept as d.expression, to edit again
 d.label = (0, -8)
+d.driven = True               # driven: measures only (d.value follows the drawing); False: holds it again
+# (a dimension added that would over-constrain the drawing is added driven)
 ```
 
 ### Parameters
@@ -128,6 +131,8 @@ s.parameter("width")                     # read: 120.0
 d.value = "width / 2 + 3"                # the dimension follows it
 d.expression                             # "width / 2 + 3" (None for a plain value)
 d.value = 60                             # a plain value again
+d.to_parameter("span")                   # a new parameter from a dimension: it then uses it; from a
+                                         # driven one, a driven parameter (always what it measures)
 s.rename_parameter("width", "w")         # and every expression using it
 s.delete_parameter("hole")               # refused while something uses it
 s.parameters                             # each with .name, .expression, .value

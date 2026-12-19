@@ -396,6 +396,9 @@ std::map<Id, Id> copy(const Sketch& from, Sketch& to, const std::vector<Id>& sel
             if (!c.expression.empty() && sameSketch && std::abs(scale - 1.0) < 1e-12) {
                 to.setConstraintExpression(made, c.expression);  // (same parameters, same size: still true)
             }
+            if (c.driven) {
+                to.setConstraintDriven(made, true);
+            }
             const Vec2 label = t.applyLinear({c.labelX, c.labelY});
             to.setConstraintLabel(made, label.x, label.y);
             to.setConstraintFlip(made, c.flip);

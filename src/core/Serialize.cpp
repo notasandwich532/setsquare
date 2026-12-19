@@ -395,6 +395,9 @@ json constraintToJson(const Constraint& c)
         if (!c.expression.empty()) {
             j["expression"] = c.expression;
         }
+        if (c.driven) {
+            j["driven"] = true;
+        }
         if (c.labelX != 0.0 || c.labelY != 0.0) {
             j["label"] = {c.labelX, c.labelY};
         }
@@ -419,6 +422,7 @@ Constraint constraintFromJson(const json& j)
     c.refs = j.at("refs").get<std::vector<Id>>();
     c.value = j.value("value", 0.0);
     c.expression = j.value("expression", std::string());
+    c.driven = j.value("driven", false) && isDimension(c.type);
     c.params = j.value("params", std::vector<double>{});
     c.texts = j.value("texts", std::vector<Id>{});
     c.settings = j.value("settings", std::map<std::string, std::string>{});
@@ -462,6 +466,10 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
         json params = json::array();
         for (const Parameter& p : sketch.parameters()) {
             json j{{"name", p.name}, {"expression", p.expression}};
+            if (p.source != kNoId) {
+                j["dimension"] = p.source;  // (driven: measured by it)
+                j["value"] = p.value;
+            }
             if (!p.comment.empty()) {
                 j["comment"] = p.comment;
             }
@@ -965,6 +973,8 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
             p.name = j.at("name").get<std::string>();
             p.expression = j.at("expression").get<std::string>();
             p.comment = j.value("comment", std::string());
+            p.source = j.value("dimension", Id{kNoId});
+            p.value = j.value("value", 0.0);
             params.push_back(std::move(p));
         }
         if (!params.empty()) {

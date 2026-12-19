@@ -518,6 +518,10 @@ void DimensionTool::press(const ToolEvent& e)
         emit view().message(error);
         return;
     }
+    if (doc().sketch().constraint(id).driven) {
+        emit view().message(error);  // (added driven: it would over-constrain)
+        return;
+    }
     view().editDimension(id);
 }
 

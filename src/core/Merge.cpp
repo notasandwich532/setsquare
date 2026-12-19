@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <map>
 #include <functional>
 #include <optional>
 #include <set>
@@ -784,8 +786,28 @@ std::map<Id, Id> placeSublayers(Sketch& to, const Sketch& from, const std::set<I
     return out;
 }
 
-// Parameters the constraints use (their expressions and settings), and the ones those use.
-std::vector<Parameter> parametersUsed(const Sketch& from, const Sketch& made)
+// Driven parameters' dimensions as they're numbered in the copy; one not copied: a plain value.
+void remapSources(std::vector<Parameter>& params, const std::map<Id, Id>& ids)
+{
+    for (Parameter& p : params) {
+        if (p.source == kNoId) {
+            continue;
+        }
+        if (const auto it = ids.find(p.source); it != ids.end()) {
+            p.source = it->second;
+        }
+        else {
+            p.source = kNoId;
+            char text[32];
+            std::snprintf(text, sizeof text, "%.12g", p.value);
+            p.expression = text;
+        }
+    }
+}
+
+// Parameters the constraints use (their expressions and settings), and the ones those use; and
+// driven ones measured by a dimension copied (`ids`: from's to made's).
+std::vector<Parameter> parametersUsed(const Sketch& from, const Sketch& made, const std::map<Id, Id>& ids)
 {
     std::set<std::string> names;
     std::vector<std::string> todo;
@@ -811,10 +833,11 @@ std::vector<Parameter> parametersUsed(const Sketch& from, const Sketch& made)
     }
     std::vector<Parameter> out;
     for (const Parameter& p : from.parameters()) {
-        if (names.contains(lower(p.name))) {
+        if (names.contains(lower(p.name)) || (p.source != kNoId && ids.contains(p.source))) {
             out.push_back(p);
         }
     }
+    remapSources(out, ids);
     return out;
 }
 
@@ -869,12 +892,15 @@ Report insert(Sketch& drawing, const Sketch& part, const Options& options)
     Copier(drawing, part, nullptr, sublayers, options.shift, moved, report).run();
     // (Those it shares with the drawing by name: the drawing's.)
     std::vector<Parameter> all = drawing.parameters();
+    std::vector<Parameter> added;
     for (const Parameter& p : part.parameters()) {
         if (parameters::find(drawing, p.name) < 0) {
-            all.push_back(p);
+            added.push_back(p);
             ++report.parameters;
         }
     }
+    remapSources(added, report.ids);
+    all.insert(all.end(), added.begin(), added.end());
     if (report.parameters > 0) {
         drawing.setParameters(std::move(all));
     }
@@ -997,7 +1023,7 @@ Sketch extract(const Sketch& from, const std::vector<Id>& items, const std::vect
     out.setPage(from.page());  // (its frame: for what's on it to come too)
     Copier(out, from, &keep, placed, {0, 0}, false, report).run();
     out.setDimensionDecimals(from.dimensionDecimals());
-    out.setParameters(parametersUsed(from, out));
+    out.setParameters(parametersUsed(from, out, report.ids));
     parameters::update(out);
     if (ids) {
         *ids = report.ids;

@@ -5,6 +5,7 @@
 #include "Curves.h"
 #include "Features.h"
 #include "Modify.h"
+#include "Parameters.h"
 
 #include <planegcs/GCS.h>
 
@@ -706,6 +707,9 @@ void Solver::Impl::build(const Sketch& sketch)
             }
         }
         for (const auto& [id, c] : sketch.constraints()) {
+            if (c.driven) {
+                continue;  // (measures only: see core/Parameters.h)
+            }
             if (c.type != ConstraintType::Group && !c.refs.empty()) {
                 const auto inside = std::ranges::find_if(held, [&](const Held& g) {
                     return std::ranges::all_of(c.refs, [&](Id r) { return group::covers(sketch, g.members, r); });
@@ -2455,6 +2459,24 @@ SolveResult solve(Sketch& sketch)
     SolveResult result = solveOnce(sketch);
     for (int pass = 0; pass < 3 && result.ok && feature::placeOffsetPoints(sketch); ++pass) {
         result = solveOnce(sketch);
+    }
+    // Driven dimensions measured; a driven parameter something uses changed: worked out and solved
+    // again, until it settles.
+    bool stale = result.ok && parameters::measure(sketch);
+    for (int pass = 0; stale && pass < 20; ++pass) {
+        try {
+            parameters::update(sketch);
+        }
+        catch (const SketchError&) {
+            break;  // (as far as it goes: the edit that did it is refused by what it checks)
+        }
+        result = solveOnce(sketch);
+        stale = result.ok && parameters::measure(sketch);
+    }
+    if (stale) {
+        // Never settles (a dimension that follows what it changes itself): can't be solved so.
+        result.ok = false;
+        result.failedLayers.insert(sketch.activeLayer());
     }
     return result;
 }

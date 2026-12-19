@@ -22,10 +22,15 @@ bool validName(const std::string& name, std::string* why = nullptr);
 int find(const Sketch& sketch, const std::string& name);
 
 // Works out every parameter, in the order they use each other, then every dimension with an
-// expression, setting their values. Throws SketchError saying what's wrong: a name it doesn't
+// expression, setting their values. A driven parameter is its dimension's value as last measured
+// (see measure); its dimension gone, it's a plain value from then on. Throws SketchError saying what's wrong: a name it doesn't
 // know, parameters that use each other in a loop, or an expression that doesn't come out (or
 // comes out as a value the dimension can't have).
 void update(Sketch& sketch);
+
+// Driven dimensions' values measured from the geometry as it is. True if a driven parameter that
+// something uses no longer matches its dimension: then update and solve again (core::solve does).
+bool measure(Sketch& sketch);
 
 // What `expression` comes to with the drawing's parameters as they are. Throws SketchError.
 double valueOf(const Sketch& sketch, const std::string& expression);

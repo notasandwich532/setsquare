@@ -36,13 +36,16 @@ core::NameLookup& names()
 }
 const QString kDriven = QStringLiteral("\u0192 ");  // (ƒ: worked out from parameters)
 
-// What a box's text says, worked out: and whether it uses names (it's an expression then).
+// What a box's text says, worked out: and whether it's more than a number (a sum, or using
+// names: it's kept as an expression then, to edit again).
 bool readWithNames(const QString& text, double& value, bool& usesNames)
 {
     const std::string t = text.trimmed().toStdString();
     try {
         value = core::evaluate(t, names());
-        usesNames = !core::namesIn(t).empty();
+        bool plain = false;
+        text.trimmed().toDouble(&plain);
+        usesNames = !plain;
         return true;
     }
     catch (const core::SketchError&) {
@@ -127,7 +130,7 @@ void ExpressionSpinBox::showExpression()
     }
     const QSignalBlocker quiet(this);
     setPrefix(m_expression.isEmpty() ? m_plainPrefix : kDriven + m_plainPrefix);
-    setToolTip(m_expression.isEmpty() ? QString() : tr("= %1 (worked out from the drawing's parameters)").arg(m_expression));
+    setToolTip(m_expression.isEmpty() ? QString() : tr("= %1 (click in to edit it)").arg(m_expression));
     lineEdit()->setText(prefix() + textFromValue(value()) + suffix());  // the result, not the sum
 }
 
@@ -264,7 +267,7 @@ void ExpressionCountBox::showExpression()
     }
     const QSignalBlocker quiet(this);
     setPrefix(m_expression.isEmpty() ? m_plainPrefix : kDriven + m_plainPrefix);
-    setToolTip(m_expression.isEmpty() ? QString() : tr("= %1 (worked out from the drawing's parameters)").arg(m_expression));
+    setToolTip(m_expression.isEmpty() ? QString() : tr("= %1 (click in to edit it)").arg(m_expression));
     lineEdit()->setText(prefix() + textFromValue(value()) + suffix());
 }
 

@@ -1240,14 +1240,39 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 }
             },
             "A dimension's value (lengths, or degrees for angles), a pattern's spacing or total angle, or an "
-            "offset's distance. Setting it re-solves. A string using the drawing's parameters (\"width / 2\") "
-            "makes it follow them (see s.parameter); a number makes it a plain value again.")
+            "offset's distance. Setting it re-solves. A string (a sum, \"120 / 3\", or using the drawing's "
+            "parameters, \"width / 2\") is kept as its expression and followed (see s.parameter); a number makes it "
+            "a plain value again.")
         .def_property_readonly(
             "expression", [](const ConstraintH& c) -> py::object {
                 const core::Constraint& k = constraintOf(c.id);
                 return k.expression.empty() ? py::none() : py::cast(k.expression);
             },
-            "What a dimension is worked out from (\"width / 2\"), or None for a plain value.")
+            "What a dimension is worked out from (\"width / 2\", \"120 / 3\"), or None for a plain value.")
+        .def_property(
+            "driven", [](const ConstraintH& c) { return constraintOf(c.id).driven; },
+            [](const ConstraintH& c, bool driven) {
+                constraintOf(c.id);
+                Call call;
+                QString error;
+                if (!call.target().setDimensionDriven(c.id, driven, &error)) {
+                    throw py::value_error(error.toStdString());
+                }
+            },
+            "Whether a dimension is driven: it measures what's there (its value follows the drawing) and holds "
+            "nothing. Made driving again, it holds what it measures now. (A dimension added that would "
+            "over-constrain the drawing is added driven.)")
+        .def("to_parameter", [](const ConstraintH& c, const std::string& name) {
+                constraintOf(c.id);
+                Call call;
+                QString error;
+                if (!call.target().dimensionToParameter(c.id, QString::fromStdString(name), &error)) {
+                    throw py::value_error(error.toStdString());
+                }
+            }, py::arg("name"),
+            "A new parameter from a dimension. Driving: the parameter takes its value (or sum) and the dimension "
+            "uses the parameter. Driven: a driven parameter, always what the dimension measures, for other "
+            "dimensions and parameters to use.")
         .def_property(
             "label", [](const ConstraintH& c) {
                 const core::Constraint& k = constraintOf(c.id);

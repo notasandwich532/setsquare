@@ -326,13 +326,29 @@ click. Where you place it decides horizontal, vertical or aligned. A box opens t
 Double-click a dimension later to change it.
 
 A dimension's value can be a number, a sum (`20 + 5`), or an expression using parameters
-(`width / 2`). Expressions show **ƒ** before the value.
+(`width / 2`). Sums and expressions are kept: double-click the dimension to edit the sum again.
+They show **ƒ** before the value. Type just a number to make it a plain value again.
+
+Right-click a dimension to:
+
+- **Edit Value...**
+- **Driven**: switch it between driving (it sets the size) and driven (it only measures). A driven
+  dimension is red and in brackets, like `(30.00)`, and follows the drawing. Made driving again,
+  it holds what it measures then.
+- **Save as Parameter...**: a new parameter with its value (or sum); the dimension then uses it.
+  On a driven dimension, **Save as Driven Parameter...** makes a parameter that is always what the
+  dimension measures, for other dimensions and parameters to use. The drawing is solved again until
+  they settle; something that changes what it follows itself, and so never settles, is refused.
+
+A new dimension that would over-constrain the drawing is added driven, with a message, instead of
+being refused.
 
 ### Parameters
 
 The **Parameters** panel (View → Parameters; hidden at first) holds named values (`width = 120`, `hole = width / 10`). Dimensions,
 patterns and offsets can use them; change a parameter and everything using it updates. Names are
 letters, digits and `_`, and don't care about case.
+Driven parameters show what they're driven by, in red, and can't be typed into.
 
 ---
 

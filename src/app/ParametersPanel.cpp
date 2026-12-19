@@ -5,6 +5,8 @@
 
 #include <core/Parameters.h>
 
+#include "Theme.h"
+
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -36,7 +38,8 @@ ParametersPanel::ParametersPanel(Document& doc, QWidget* parent)
     m_table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed
                              | QAbstractItemView::AnyKeyPressed);
     m_table->setToolTip(tr("Named values for dimensions to use: type a name into a dimension (\"width / 2\") and it "
-                           "follows the parameter. Parameters can use each other."));
+                           "follows the parameter. Parameters can use each other. Right-click a dimension to save "
+                           "it as one; a driven dimension's is what it measures."));
 
     auto* add = new QPushButton(tr("Add"), this);
     add->setObjectName(QStringLiteral("addParameter"));
@@ -71,7 +74,11 @@ void ParametersPanel::rebuild()
     const core::Sketch& s = m_doc.sketch();
     std::vector<Shown> shown;
     for (const core::Parameter& p : s.parameters()) {
-        shown.push_back({p.name, p.expression, p.value, core::parameters::usersOf(s, p.name).dimensions});
+        // (Driven: what its dimension measures, said instead of an expression.)
+        const std::string expression = p.source == core::kNoId
+            ? p.expression
+            : tr("driven by %1").arg(Editor::name(s, p.source)).toStdString();
+        shown.push_back({p.name, expression, p.value, core::parameters::usersOf(s, p.name).dimensions, p.source});
     }
     if (shown == m_shown) {
         return;  // (geometry dragged: nothing here changes)
@@ -87,6 +94,12 @@ void ParametersPanel::rebuild()
         auto* value = new QTableWidgetItem(Editor::number(p.value));
         value->setFlags(value->flags() & ~Qt::ItemIsEditable);
         value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        if (p.source != core::kNoId) {
+            expression->setFlags(expression->flags() & ~Qt::ItemIsEditable);
+            expression->setForeground(theme::canvas().drivenDimension);
+            expression->setToolTip(tr("What the driven dimension %1 measures: it follows the drawing")
+                                       .arg(Editor::name(s, p.source)));
+        }
         QStringList users;
         for (core::Id d : p.users) {
             users << Editor::name(s, d);

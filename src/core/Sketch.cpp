@@ -1313,6 +1313,21 @@ void Sketch::setConstraintExpression(Id id, std::string expression)
     it->second.expression = std::move(expression);
 }
 
+void Sketch::setConstraintDriven(Id id, bool driven)
+{
+    auto it = m_constraints.find(id);
+    if (it == m_constraints.end()) {
+        throw SketchError("unknown constraint " + std::to_string(id));
+    }
+    if (driven && !isDimension(it->second.type)) {
+        throw SketchError(std::string(toString(it->second.type)) + " constraint isn't a dimension: it can't be driven");
+    }
+    it->second.driven = driven;
+    if (driven) {
+        it->second.expression.clear();
+    }
+}
+
 void Sketch::setConstraintValue(Id id, double value)
 {
     auto it = m_constraints.find(id);

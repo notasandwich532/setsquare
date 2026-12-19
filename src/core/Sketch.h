@@ -264,9 +264,13 @@ struct Constraint
     // Features only: settings beyond the value (see ConstraintType).
     std::vector<double> params;
 
-    // Dimensions only: worked out from the drawing's parameters ("width / 2"), or empty for a plain
-    // value. `value` then holds what it comes to (see core/Parameters.h).
+    // Dimensions only: worked out ("width / 2", "120 / 3"), or empty for a plain value. `value`
+    // then holds what it comes to (see core/Parameters.h).
     std::string expression;
+
+    // Dimensions only: driven (a reference dimension). It holds nothing: the solver leaves it out,
+    // and its value is measured from the geometry after each solve (see parameters::measure).
+    bool driven = false;
 
     // Patterns only: texts repeated with it (their copies linked: see core::feature::syncPatternTexts).
     std::vector<Id> texts;
@@ -287,6 +291,9 @@ struct Parameter
     std::string expression;
     double value = 0.0;
     std::string comment;
+    // A driven parameter: measured by this dimension (a driven one), its value always that
+    // dimension's; `expression` is then unused. kNoId: worked out from `expression`.
+    Id source = kNoId;
 };
 
 // A colour filling a closed area of the drawing, as a paint bucket would. The area isn't stored:
@@ -532,6 +539,8 @@ public:
     void setConstraintFlip(Id constraint, std::uint8_t flip);  // see Constraint::flip
     // A dimension's expression (empty: a plain value). Unchecked: see core::parameters::update.
     void setConstraintExpression(Id constraint, std::string expression);
+    // A dimension driven (measuring only) or driving; driven, it has no expression.
+    void setConstraintDriven(Id constraint, bool driven);
     // A pattern's texts (copied with it: see Constraint::texts).
     void setConstraintTexts(Id constraint, std::vector<Id> texts);
     // A pattern's or offset's settings worked out from parameters (see Constraint::settings).

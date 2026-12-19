@@ -40,6 +40,7 @@ private:
         std::string name, expression;
         double value;
         std::vector<core::Id> users;  // (for the tooltips)
+        core::Id source = core::kNoId;  // (driven: its dimension)
         bool operator==(const Shown&) const = default;
     };
     std::vector<Shown> m_shown;

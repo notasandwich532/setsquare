@@ -180,6 +180,10 @@ void ConstraintPanel::rebuild()
             row->setForeground(theme::canvas().dimension);
             row->setToolTip(tr("Redundant: implied by other constraints"));
         }
+        else if (s.constraint(item.id).driven) {
+            row->setForeground(theme::canvas().drivenDimension);
+            row->setToolTip(tr("Driven: it measures, holding nothing"));
+        }
     }
     m_syncing = false;
     pullSelectionFromView();

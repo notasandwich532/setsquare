@@ -29,6 +29,9 @@
 
 #include <QDoubleSpinBox>
 #include <QGuiApplication>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QMenu>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QSignalBlocker>
@@ -2066,6 +2069,62 @@ void SketchView::drawBackground(QPainter& painter) const
     painter.restore();
 }
 
+void SketchView::showDimensionMenu(core::Id id, QPoint at)
+{
+    QMenu menu(this);
+    menu.setObjectName(QStringLiteral("dimensionMenu"));
+    const bool driven = m_doc.sketch().constraint(id).driven;
+    QAction* edit = menu.addAction(tr("Edit Value..."));
+    edit->setEnabled(!driven);
+    QAction* drivenAction = menu.addAction(tr("Driven (measures only)"));
+    drivenAction->setCheckable(true);
+    drivenAction->setChecked(driven);
+    drivenAction->setToolTip(tr("Driven: it measures what's there, holding nothing (red, in brackets)"));
+    menu.addSeparator();
+    QAction* save = menu.addAction(driven ? tr("Save as Driven Parameter...") : tr("Save as Parameter..."));
+    QAction* chosen = menu.exec(at);
+    if (!m_doc.sketch().hasConstraint(id)) {
+        return;
+    }
+    QString error;
+    if (chosen == edit) {
+        editDimension(id);
+    }
+    else if (chosen == drivenAction) {
+        if (!m_doc.setDimensionDriven(id, !driven, &error)) {
+            emit message(error);
+        }
+    }
+    else if (chosen == save) {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, save->text().remove(QStringLiteral("...")),
+                                                   driven ? tr("Name (always what this dimension measures):")
+                                                          : tr("Name (the dimension then uses it):"),
+                                                   QLineEdit::Normal, suggestedParameterName(id), &ok);
+        if (ok && !m_doc.dimensionToParameter(id, name, &error)) {
+            emit message(error);
+        }
+    }
+}
+
+QString SketchView::suggestedParameterName(core::Id id) const
+{
+    const core::Sketch& s = m_doc.sketch();
+    QString base;
+    switch (s.constraint(id).type) {
+        case core::ConstraintType::Radius: base = QStringLiteral("radius"); break;
+        case core::ConstraintType::Diameter: base = QStringLiteral("diameter"); break;
+        case core::ConstraintType::Angle: base = QStringLiteral("angle"); break;
+        default: base = QStringLiteral("length"); break;
+    }
+    for (int n = 1;; ++n) {
+        const QString name = base + QString::number(n);
+        if (core::parameters::find(s, name.toStdString()) < 0) {
+            return name;
+        }
+    }
+}
+
 void SketchView::setShowStats(bool show)
 {
     m_showStats = show;
@@ -2890,9 +2949,17 @@ void SketchView::mousePressEvent(QMouseEvent* event)
     }
     if (event->button() == Qt::RightButton && !m_tool->takesRightClicks()) {
         // Right-click backs out of whatever the tool is in the middle of; with nothing to back
-        // out of, it offers the recently used tools at the cursor.
+        // out of, on a dimension it offers what can be done with it, else the recently used tools
+        // at the cursor.
         if (!m_tool->cancel()) {
-            emit recentToolsRequested(event->globalPosition().toPoint());
+            const core::Id hit = m_presentation ? core::kNoId : pickAt(event->position(), true);
+            const core::Sketch& s = m_doc.sketch();
+            if (hit != core::kNoId && s.hasConstraint(hit) && core::isDimension(s.constraint(hit).type)) {
+                showDimensionMenu(hit, event->globalPosition().toPoint());
+            }
+            else {
+                emit recentToolsRequested(event->globalPosition().toPoint());
+            }
         }
         event->accept();
         return;

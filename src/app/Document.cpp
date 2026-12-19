@@ -3,6 +3,7 @@
 #include "TextShapes.h"
 
 #include <core/Annotations.h>
+#include <core/Dimensions.h>
 #include <core/Features.h>
 #include <core/Groups.h>
 #include <core/Parameters.h>
@@ -109,12 +110,29 @@ core::Id Document::addConstraint(core::ConstraintType type, std::vector<core::Id
         }
         return core::kNoId;
     }
+    const core::Sketch unsolved = working;
     if (!commitChecked(std::move(working), error)) {
         if (type == core::ConstraintType::Midpoint) {
             return midpointOnLine(asked, error);
         }
         if (type == core::ConstraintType::Collinear) {
             return collinearByPoint(asked, error);
+        }
+        if (core::isDimension(type)) {
+            // Over-constraining as a driving one: driven, measuring what's there.
+            core::Sketch driven = unsolved;
+            driven.setConstraintDriven(id, true);
+            QString unused;
+            if (commitChecked(std::move(driven), &unused)) {
+                if (error) {
+                    *error = tr("Added as a driven dimension, in brackets: it measures, holding nothing. (As a "
+                                "driving one: %1)")
+                                 .arg(error->isEmpty() ? tr("it would over-constrain the sketch") : *error);
+                }
+                record(Editor::constraintCall(m_sketch, id));
+                record(QStringLiteral("%1.driven = True").arg(Editor::name(m_sketch, id)));
+                return id;
+            }
         }
         return core::kNoId;
     }
@@ -242,6 +260,12 @@ core::Id Document::addGroup(const std::vector<core::Id>& items, QString* error)
 
 bool Document::setDimensionValue(core::Id dimension, double value, QString* error)
 {
+    if (m_sketch.hasConstraint(dimension) && m_sketch.constraint(dimension).driven) {
+        if (error) {
+            *error = tr("It's a driven dimension: it measures, so it can't be set (make it driving first)");
+        }
+        return false;
+    }
     if (core::group::holder(m_sketch, dimension) != core::kNoId) {
         if (error) {
             *error = tr("It's inside a group, which holds its size: ungroup it (delete the group) to change it");
@@ -282,8 +306,10 @@ bool Document::setDimensionValue(core::Id dimension, double value, QString* erro
 bool Document::setDimensionExpression(core::Id dimension, const QString& expression, QString* error)
 {
     const std::string text = expression.trimmed().toStdString();
-    if (core::namesIn(text).empty()) {
-        // (No parameter in it: a plain value, worked out now.)
+    bool plain = false;
+    expression.trimmed().toDouble(&plain);
+    if (plain || text.empty()) {
+        // (Just a number: a plain value.)
         double value = 0.0;
         std::string why;
         if (!core::tryEvaluate(text, value, &why)) {
@@ -303,6 +329,9 @@ bool Document::setDimensionExpression(core::Id dimension, const QString& express
     if (!m_sketch.hasConstraint(dimension) || !core::hasValue(m_sketch.constraint(dimension).type)) {
         return fail(tr("That isn't a dimension"));
     }
+    if (m_sketch.constraint(dimension).driven) {
+        return fail(tr("It's a driven dimension: it measures, so it can't be set (make it driving first)"));
+    }
     // A pattern's or offset's value (its spacing, total angle or distance): that setting.
     const char* setting = nullptr;
     switch (m_sketch.constraint(dimension).type) {
@@ -312,6 +341,14 @@ bool Document::setDimensionExpression(core::Id dimension, const QString& express
         default: break;
     }
     if (core::isFeature(m_sketch.constraint(dimension).type) && !setting) {
+        if (core::namesIn(text).empty()) {
+            double value = 0.0;
+            std::string why;
+            if (!core::tryEvaluate(text, value, &why)) {
+                return fail(QString::fromStdString(why));
+            }
+            return setDimensionValue(dimension, value, error);  // (a divide's count: worked out)
+        }
         return fail(tr("A divide's settings can't use parameters"));
     }
     if (core::group::holder(m_sketch, dimension) != core::kNoId) {
@@ -339,6 +376,92 @@ bool Document::setDimensionExpression(core::Id dimension, const QString& express
     return true;
 }
 
+bool Document::setDimensionDriven(core::Id dimension, bool driven, QString* error)
+{
+    auto fail = [&](const QString& why) {
+        if (error) {
+            *error = why;
+        }
+        return false;
+    };
+    if (!m_sketch.hasConstraint(dimension) || !core::isDimension(m_sketch.constraint(dimension).type)) {
+        return fail(tr("That isn't a dimension"));
+    }
+    if (m_sketch.constraint(dimension).driven == driven) {
+        return true;
+    }
+    core::Sketch working = m_sketch;
+    try {
+        if (!driven) {
+            // Driving again: holding what it measures now.
+            const core::Constraint& c = working.constraint(dimension);
+            working.setConstraintValue(dimension, core::measure(working, c.type, c.refs, c.flip));
+        }
+        working.setConstraintDriven(dimension, driven);
+    }
+    catch (const core::SketchError& e) {
+        return fail(errorText(e));
+    }
+    if (!commitChecked(std::move(working), error, {}, {dimension})) {
+        return false;
+    }
+    record(QStringLiteral("%1.driven = %2").arg(Editor::name(m_sketch, dimension),
+                                                 driven ? QStringLiteral("True") : QStringLiteral("False")));
+    return true;
+}
+
+bool Document::dimensionToParameter(core::Id dimension, const QString& name, QString* error)
+{
+    auto fail = [&](const QString& why) {
+        if (error) {
+            *error = why;
+        }
+        return false;
+    };
+    if (!m_sketch.hasConstraint(dimension) || !core::isDimension(m_sketch.constraint(dimension).type)) {
+        return fail(tr("That isn't a dimension"));
+    }
+    const std::string n = name.trimmed().toStdString();
+    std::string why;
+    if (!core::parameters::validName(n, &why)) {
+        return fail(QString::fromStdString(why));
+    }
+    if (core::parameters::find(m_sketch, n) >= 0) {
+        return fail(tr("There's already a parameter called %1").arg(name.trimmed()));
+    }
+    const core::Constraint& c = m_sketch.constraint(dimension);
+    if (!c.driven && core::group::holder(m_sketch, dimension) != core::kNoId) {
+        return fail(tr("It's inside a group, which holds its size: ungroup it (delete the group) to change it"));
+    }
+    core::Sketch working = m_sketch;
+    std::vector<core::Parameter> all = working.parameters();
+    core::Parameter p;
+    p.name = n;
+    p.value = c.value;
+    if (c.driven) {
+        p.source = dimension;  // (always what it measures)
+    }
+    else {
+        p.expression = c.expression.empty() ? Editor::number(c.value).toStdString() : c.expression;
+    }
+    all.push_back(p);
+    try {
+        working.setParameters(all);
+        if (!c.driven) {
+            working.setConstraintExpression(dimension, n);
+        }
+        core::parameters::update(working);
+    }
+    catch (const core::SketchError& e) {
+        return fail(errorText(e));
+    }
+    if (!commitChecked(std::move(working), error, {}, {dimension})) {
+        return false;
+    }
+    record(QStringLiteral("%1.to_parameter(%2)").arg(Editor::name(m_sketch, dimension), pyString(QString::fromStdString(n))));
+    return true;
+}
+
 bool Document::setParameter(const QString& name, const QString& expression, QString* error)
 {
     auto fail = [&](const QString& why) {
@@ -359,6 +482,10 @@ bool Document::setParameter(const QString& name, const QString& expression, QStr
     core::Sketch working = m_sketch;
     std::vector<core::Parameter> all = working.parameters();
     const int at = core::parameters::find(working, n);
+    if (at >= 0 && all[static_cast<size_t>(at)].source != core::kNoId) {
+        return fail(tr("%1 is driven: it's what a driven dimension measures, so it can't be set")
+                        .arg(QString::fromStdString(all[static_cast<size_t>(at)].name)));
+    }
     if (at >= 0) {
         all[static_cast<size_t>(at)].expression = text;
     }

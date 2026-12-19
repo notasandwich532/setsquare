@@ -287,6 +287,9 @@ private:
     // page); empty with nothing. Remembered for the document as it is (bands paint at once).
     QRectF presentedExtent() const;
     void drawBackground(QPainter& painter) const;  // (no page: its background colour, if any)
+    // Right-click on a dimension: edit it, make it driven or driving, save it as a parameter.
+    void showDimensionMenu(core::Id id, QPoint at);
+    QString suggestedParameterName(core::Id id) const;  // (radius1, length2, ...: not taken)
     QRectF measureExtent(bool presented) const;
     mutable std::mutex m_presentedMutex;
     mutable std::optional<std::pair<quint64, QRectF>> m_presented;  // (the document stamp it's of)

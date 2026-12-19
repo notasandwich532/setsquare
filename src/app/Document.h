@@ -66,7 +66,8 @@ public:
     // Adds a constraint unless it would over-constrain the sketch (conflicting or redundant
     // with what's there), as Fusion does. Returns the new id, or kNoId with *error set.
     // A midpoint whose "halfway" part is already implied becomes point-on-line instead (check
-    // the returned constraint's type).
+    // the returned constraint's type). A dimension that would over-constrain is added driven
+    // instead (measuring only), with *error saying so.
     core::Id addConstraint(core::ConstraintType type, std::vector<core::Id> refs, double value = 0.0,
                            QString* error = nullptr, double labelX = 0.0, double labelY = 0.0,
                            std::uint8_t flip = 0);
@@ -74,9 +75,17 @@ public:
     // Changes a dimension or feature value (pattern spacing/angle, offset distance), rejecting
     // values the solver can't satisfy. A feature's source geometry stays put.
     bool setDimensionValue(core::Id dimension, double value, QString* error = nullptr);  // (no longer an expression)
-    // A dimension worked out from the parameters ("width / 2"; see core/Parameters.h). Without a
-    // parameter in it, it's just a value. Recorded as d12.value = "width / 2".
+    // A dimension worked out from a sum or the parameters ("120 / 3", "width / 2"; see
+    // core/Parameters.h), kept to be edited again. Just a number: a value. Recorded as
+    // d12.value = "width / 2".
     bool setDimensionExpression(core::Id dimension, const QString& expression, QString* error = nullptr);
+    // A dimension made driven (measuring only, holding nothing) or driving again (holding what it
+    // measures now). Recorded as d12.driven = True.
+    bool setDimensionDriven(core::Id dimension, bool driven, QString* error = nullptr);
+    // A new parameter `name` from a dimension. Driving: the parameter takes its value (or sum),
+    // and the dimension then uses the parameter. Driven: a driven parameter, always what the
+    // dimension measures. Recorded as d12.to_parameter("name").
+    bool dimensionToParameter(core::Id dimension, const QString& name, QString* error = nullptr);
 
     // The drawing's parameters. Each change works out again everything that uses them and
     // re-solves; false (with why, nothing changed) if that can't be done. Recorded as

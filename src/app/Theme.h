@@ -20,6 +20,7 @@ struct CanvasColors
     QColor fullyConstrained{0xe8, 0xe8, 0xe8};  // white: fully defined
     QColor conflict{0xff, 0x55, 0x55};
     QColor dimension{0xff, 0xb3, 0x47};         // amber
+    QColor drivenDimension{0xff, 0x6e, 0x6e};   // red: driven (measures only), shown in brackets
     QColor construction{0x8a, 0x8f, 0x98};
     QColor selection{0xff, 0xd2, 0x4d};
     QColor hover{0x9f, 0xd0, 0xff};

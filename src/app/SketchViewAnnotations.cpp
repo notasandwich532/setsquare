@@ -308,12 +308,26 @@ protected:
 QString SketchView::formatDimension(const core::Constraint& c) const
 {
     // (ƒ: worked out from the drawing's parameters; see core/Parameters.h)
-    const QString driven = c.expression.empty() ? QString() : QStringLiteral("\u0192 ");
+    // (or any sum: kept, to be edited again)
+    const QString worked = c.expression.empty() ? QString() : QStringLiteral("\u0192 ");
+    double value = c.value;
+    if (c.driven) {
+        // As the geometry is now (while dragging too, before it's measured again).
+        try {
+            value = core::measure(m_doc.sketch(), c.type, c.refs, c.flip);
+        }
+        catch (const core::SketchError&) {
+        }
+    }
+    // Driven (measuring only): in brackets, as drawings mark reference dimensions.
+    const QString open = c.driven ? QStringLiteral("(") : QString();
+    const QString close = c.driven ? QStringLiteral(")") : QString();
+    const QString driven = open + worked;
     switch (c.type) {
-        case ConstraintType::Radius: return driven + QStringLiteral("R") + formatNumber(c.value);
-        case ConstraintType::Diameter: return driven + QStringLiteral("⌀") + formatNumber(c.value);  // ⌀
-        case ConstraintType::Angle: return driven + formatNumber(c.value) + QStringLiteral("°");
-        default: return driven + formatNumber(c.value);
+        case ConstraintType::Radius: return driven + QStringLiteral("R") + formatNumber(value) + close;
+        case ConstraintType::Diameter: return driven + QStringLiteral("⌀") + formatNumber(value) + close;  // ⌀
+        case ConstraintType::Angle: return driven + formatNumber(value) + QStringLiteral("°") + close;
+        default: return driven + formatNumber(value) + close;
     }
 }
 
@@ -586,7 +600,9 @@ void SketchView::drawAnnotations(QPainter& painter, Id only) const
             continue;
         }
         if (a.isDimension) {
-            drawDimension(painter, a.dimension, a.text, annotationColor(a.id, theme::canvas().dimension));
+            const bool driven = m_doc.sketch().hasConstraint(a.id) && m_doc.sketch().constraint(a.id).driven;
+            drawDimension(painter, a.dimension, a.text,
+                          annotationColor(a.id, driven ? theme::canvas().drivenDimension : theme::canvas().dimension));
             continue;
         }
         const QColor color = annotationColor(a.id, kGlyphColor);
@@ -753,6 +769,11 @@ void SketchView::editDimension(Id id)
     if (!core::isDimension(s.constraint(id).type)) {
         return;
     }
+    if (s.constraint(id).driven) {
+        emit message(tr("That's a driven dimension: it measures, so it isn't set (right-click it and untick Driven "
+                        "for it to set the size)"));
+        return;
+    }
     editValue(id, toScreen(core::layoutDimension(s, s.constraint(id)).label));
 }
 
@@ -827,8 +848,10 @@ void SketchView::editValue(Id id, QPointF at)
     editor->onAccept = [this, editor, id, close] {
         double value = 0.0;
         QString error;
-        // Using a parameter: it follows it (see core/Parameters.h).
-        if (!core::namesIn(editor->text().trimmed().toStdString()).empty()) {
+        // A sum, or using a parameter: kept, to edit again (and followed: see core/Parameters.h).
+        bool plain = false;
+        editor->text().trimmed().toDouble(&plain);
+        if (!plain) {
             if (!m_doc.setDimensionExpression(id, editor->text(), &error)) {
                 emit message(tr("Can't use \"%1\": %2").arg(editor->text().trimmed(), error));
             }

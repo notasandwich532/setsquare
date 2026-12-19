@@ -1,4 +1,4 @@
-﻿// End-to-end tests of constraint tools, the dimension tool, inference while drawing, and
+// End-to-end tests of constraint tools, the dimension tool, inference while drawing, and
 // over-constraint rejection.
 
 #include "Document.h"
@@ -7,11 +7,15 @@
 
 #include <core/Dimensions.h>
 #include <core/Geometry.h>
+#include <core/Serialize.h>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <QApplication>
 #include <QCoreApplication>
+#include <QMenu>
+#include <QTimer>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
 #include <QSignalSpy>
@@ -545,6 +549,17 @@ TEST_CASE("Number inputs take sums: the dimension box, panels and counts", "[con
     f.typeIntoEditor("(100 - 2*15) / 2");
     CHECK(f.sketch().constraint(d).value == Approx(35.0));
     CHECK(f.length(l) == Approx(35.0));
+    // Kept, to edit again: the editor opens on the sum.
+    CHECK(f.sketch().constraint(d).expression == "(100 - 2*15) / 2");
+    f.view.editDimension(d);
+    QLineEdit* editor = f.editor();
+    REQUIRE(editor != nullptr);
+    CHECK(editor->text() == "(100 - 2*15) / 2");
+    f.typeIntoEditor("40");  // just a number: a plain value again
+    CHECK(f.sketch().constraint(d).expression.empty());
+    CHECK(f.length(l) == Approx(40.0));
+    f.view.editDimension(d);
+    f.typeIntoEditor("70 / 2");
 
     // Something that doesn't work out is refused, saying why; the value stays.
     QStringList messages;
@@ -564,7 +579,8 @@ TEST_CASE("Number inputs take sums: the dimension box, panels and counts", "[con
     QTest::keyClicks(radius, "2*3+0.5");
     QTest::keyClick(radius, Qt::Key_Return);
     CHECK(radius->value() == Approx(6.5));
-    CHECK(radius->text().startsWith("6.5"));  // shown as the result
+    CHECK(radius->text().contains("6.5"));  // shown as the result
+    CHECK(radius->toolTip().contains("2*3+0.5"));  // (the sum kept, to edit again)
     CHECK(f.view.modifyOptions().filletRadius == Approx(6.5));
     // Unreadable: Enter puts it back as it was before typing (not the "2" it passed through).
     radius->selectAll();
@@ -682,4 +698,118 @@ TEST_CASE("Dimension: two concentric circles, the gap between them", "[constrain
     CHECK(d.value == Approx(8));
     f.typeIntoEditor("5");
     CHECK(f.sketch().circle(outer).radius - f.sketch().circle(inner).radius == Approx(5).margin(1e-7));
+}
+
+
+TEST_CASE("Driven dimensions: measuring only, in brackets, made by over-constraining or by hand; driven parameters", "[constraints][driven]")
+{
+    Fixture f;
+    const Id l = f.line(0, 0, 30, 0);
+    const Id m = f.line(0, 20, 10, 20);
+    Id d = kNoId, e = kNoId;
+    f.doc.modify("dims", [&](Sketch& s) {
+        for (Id line : {l, m}) {
+            s.entity(s.line(line).p1).fixed = true;
+            s.addConstraint(CT::Horizontal, {line});
+        }
+        d = s.addConstraint(CT::Distance, {l}, 30.0);
+        e = s.addConstraint(CT::Distance, {m}, 10.0);
+    });
+
+    // A second dimension on the line would over-constrain: it's added driven, saying so.
+    QString error;
+    const Id r = f.doc.addConstraint(CT::Distance, {l}, 30.0, &error);
+    REQUIRE(r != kNoId);
+    CHECK(f.sketch().constraint(r).driven);
+    CHECK(error.contains("driven"));
+    CHECK(f.view.formatDimension(f.sketch().constraint(r)).startsWith("("));
+    CHECK(f.view.formatDimension(f.sketch().constraint(r)).endsWith(")"));
+    f.doc.moveLabel(r, 0, -8);  // (below the line, the driving one above)
+    f.view.setSelection({});  // (as the Dimension tool leaves it)
+    f.view.fitAll();
+    saveSnapshot(f.view, "_driven");
+
+    // It follows the drawing; it can't be set.
+    REQUIRE(f.doc.setDimensionValue(d, 50.0, &error));
+    CHECK(f.sketch().constraint(r).value == Approx(50.0));
+    CHECK(!f.doc.setDimensionValue(r, 20.0, &error));
+    QStringList messages;
+    QObject::connect(&f.view, &SketchView::message, [&](const QString& text) { messages << text; });
+    f.view.editDimension(r);
+    CHECK(f.editor() == nullptr);
+    REQUIRE(!messages.isEmpty());
+    CHECK(messages.last().contains("driven"));
+
+    // A driven parameter: always what it measures, for other dimensions to use.
+    REQUIRE(f.doc.dimensionToParameter(r, "span", &error));
+    const core::Parameter& span = f.sketch().parameters().front();
+    CHECK(span.source == r);
+    CHECK(span.value == Approx(50.0));
+    REQUIRE(f.doc.setDimensionExpression(e, "span / 2", &error));
+    CHECK(f.length(m) == Approx(25.0));
+    REQUIRE(f.doc.setDimensionValue(d, 80.0, &error));  // (solved again once it's measured)
+    CHECK(f.sketch().parameters().front().value == Approx(80.0));
+    CHECK(f.length(m) == Approx(40.0));
+    CHECK(!f.doc.setParameter("span", "3", &error));  // (it's measured, not set)
+
+    // Saved and loaded as it is.
+    const Sketch loaded = core::fromJson(core::toJson(f.sketch()));
+    CHECK(loaded.constraint(r).driven);
+    CHECK(loaded.parameters().front().source == r);
+    CHECK(loaded.constraint(r).value == Approx(80.0));
+
+    // Driving again (once the other one is out of the way): holding what it measures.
+    REQUIRE(f.doc.setDimensionDriven(d, true, &error));
+    REQUIRE(f.doc.setDimensionDriven(r, false, &error));
+    CHECK(f.sketch().constraint(r).value == Approx(80.0));
+    CHECK(f.sketch().constraint(d).driven);
+    REQUIRE(f.doc.setDimensionValue(r, 60.0, &error));
+    CHECK(f.length(l) == Approx(60.0));
+    CHECK(f.length(m) == Approx(30.0));
+
+    // A driving dimension to a parameter: the parameter takes its value, the dimension uses it.
+    REQUIRE(f.doc.dimensionToParameter(r, "width", &error));
+    CHECK(f.sketch().constraint(r).expression == "width");
+    REQUIRE(f.doc.setParameter("width", "70", &error));
+    CHECK(f.length(l) == Approx(70.0));
+    CHECK(f.length(m) == Approx(35.0));
+
+    // Something that follows what it changes itself never settles: refused.
+    const Id q = f.doc.addConstraint(CT::Distance, {m}, 35.0, &error);
+    REQUIRE(f.sketch().constraint(q).driven);
+    REQUIRE(f.doc.dimensionToParameter(q, "own", &error));
+    CHECK(!f.doc.setDimensionExpression(e, "own + 1", &error));
+    CHECK(f.length(m) == Approx(35.0));
+
+    f.doc.undo();
+    CHECK(f.sketch().parameters().size() == 2);  // (own gone)
+
+    // Right-click on a dimension: its menu; Driven switches it.
+    f.doc.moveLabel(q, 0, -8);  // (out from over e's)
+    const QPointF label = f.view.toScreen(core::layoutDimension(f.sketch(), f.sketch().constraint(e)).label);
+    CHECK(f.view.pickAt(label, true) == e);
+    QStringList offered;
+    QTimer::singleShot(0, [&] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (!menu) {
+            return;
+        }
+        QAction* driven = nullptr;
+        for (QAction* a : menu->actions()) {
+            offered << a->text();
+            if (a->text().startsWith("Driven")) {
+                driven = a;
+            }
+        }
+        if (driven) {
+            menu->setActiveAction(driven);
+            QTest::keyClick(menu, Qt::Key_Return);  // (chosen, as a click would)
+        }
+        else {
+            menu->close();
+        }
+    });
+    QTest::mouseClick(&f.view, Qt::RightButton, {}, label.toPoint());
+    CHECK(offered.contains("Save as Parameter..."));
+    CHECK(f.sketch().constraint(e).driven);
 }

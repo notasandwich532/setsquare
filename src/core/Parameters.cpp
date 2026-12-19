@@ -1,5 +1,6 @@
 #include "Parameters.h"
 
+#include "Dimensions.h"
 #include "Expression.h"
 #include "Features.h"
 
@@ -88,6 +89,18 @@ void update(Sketch& sketch)
             }
             throw SketchError("parameters use each other in a loop: " + loop + all[i].name);
         }
+        if (all[i].source != kNoId) {
+            // Driven: what its dimension measures (gone: what it last measured, as a plain value).
+            if (sketch.hasConstraint(all[i].source)) {
+                all[i].value = sketch.constraint(all[i].source).value;
+            }
+            else {
+                all[i].source = kNoId;
+                all[i].expression = number(all[i].value);
+            }
+            state[i] = State::Done;
+            return all[i].value;
+        }
         state[i] = State::Working;
         path.push_back(all[i].name);
         try {
@@ -120,7 +133,7 @@ void update(Sketch& sketch)
     };
     std::vector<std::pair<Id, std::string>> driven;
     for (const auto& [id, c] : sketch.constraints()) {
-        if (!c.expression.empty()) {
+        if (!c.expression.empty() && !c.driven) {
             driven.emplace_back(id, c.expression);
         }
     }
@@ -193,6 +206,38 @@ void update(Sketch& sketch)
             }
         }
     }
+}
+
+bool measure(Sketch& sketch)
+{
+    std::vector<std::pair<Id, double>> measured;
+    for (const auto& [id, c] : sketch.constraints()) {
+        if (c.driven) {
+            try {
+                measured.emplace_back(id, core::measure(sketch, c.type, c.refs, c.flip));
+            }
+            catch (const SketchError&) {
+                // (what it measures is gone or degenerate: as it was)
+            }
+        }
+    }
+    for (const auto& [id, v] : measured) {
+        try {
+            sketch.setConstraintValue(id, v);
+        }
+        catch (const SketchError&) {
+            // (a value no dimension can have, e.g. two points together: as it was)
+        }
+    }
+    bool stale = false;
+    for (const Parameter& p : sketch.parameters()) {
+        if (p.source != kNoId && sketch.hasConstraint(p.source)
+            && std::abs(sketch.constraint(p.source).value - p.value) > 1e-9 * std::max(1.0, std::abs(p.value))
+            && !usersOf(sketch, p.name).empty()) {
+            stale = true;
+        }
+    }
+    return stale;
 }
 
 double valueOf(const Sketch& sketch, const std::string& expression)
