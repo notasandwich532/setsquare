@@ -618,6 +618,14 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
             if (!d.centerLines) {
                 j["center_lines"] = false;
             }
+            if (d.tolerance != Tolerance::None) {
+                j["tolerance"] = toString(d.tolerance);
+                j["upper"] = d.upper;
+                j["lower"] = d.lower;
+            }
+            if (!d.settings.empty()) {
+                j["settings"] = d.settings;
+            }
             dims.push_back(std::move(j));
         }
         doc["drawn_dimensions"] = std::move(dims);
@@ -933,6 +941,12 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
             d.flip = j.value("flip", std::uint8_t{0});
             d.along = j.value("along", 0.0);
             d.centerLines = j.value("center_lines", true);
+            if (j.contains("tolerance") && !toleranceFromString(j.at("tolerance").get<std::string>(), d.tolerance)) {
+                throw SketchError("unknown tolerance '" + j.at("tolerance").get<std::string>() + "'");
+            }
+            d.upper = j.value("upper", d.upper);
+            d.lower = j.value("lower", d.lower);
+            d.settings = j.value("settings", std::map<std::string, std::string>{});
             if (j.contains("tip")) {
                 d.tip = {j.at("tip").at(0).get<double>(), j.at("tip").at(1).get<double>()};
             }

@@ -1221,6 +1221,29 @@ QString annotationColor(const core::DrawnDimension& d)
 {
     return d.hasColor ? QStringLiteral("\"%1\"").arg(QString::fromStdString(d.style.color.hex())) : QStringLiteral("\"none\"");
 }
+
+// Its tolerance as a script gives it (a value worked out from parameters: as its expression);
+// `always`: "none" too.
+QStringList toleranceArgs(const core::DrawnDimension& d, bool always)
+{
+    QStringList args;
+    if (!core::annotation::tolerable(d.kind) || (d.tolerance == core::Tolerance::None && !always)) {
+        return args;
+    }
+    args << QStringLiteral("tolerance=\"%1\"").arg(QString::fromLatin1(core::toString(d.tolerance)));
+    if (d.tolerance == core::Tolerance::None) {
+        return args;
+    }
+    auto value = [&](const char* key, double v) {
+        const auto it = d.settings.find(key);
+        return it != d.settings.end() ? pyString(it->second) : Editor::number(v);
+    };
+    args << QStringLiteral("upper=") + value("upper", d.upper);
+    if (d.tolerance != core::Tolerance::Symmetric) {
+        args << QStringLiteral("lower=") + value("lower", d.lower);
+    }
+    return args;
+}
 }  // namespace
 
 QString Editor::annotationArgs(const core::Sketch& s, const core::DrawnDimension& d)
@@ -1245,6 +1268,10 @@ QString Editor::annotationArgs(const core::Sketch& s, const core::DrawnDimension
     if (d.textHeight != core::DrawnDimension{}.textHeight) {
         args << QStringLiteral("text_height=") + number(d.textHeight);
     }
+    if (!mark && !d.font.empty()) {
+        args << QStringLiteral("font=") + pyString(d.font);
+    }
+    args << toleranceArgs(d, false);
     if (d.hasColor) {
         args << QStringLiteral("color=\"%1\"").arg(QString::fromStdString(d.style.color.hex()));
     }
@@ -1263,15 +1290,19 @@ QString Editor::annotationArgs(const core::Sketch& s, const core::DrawnDimension
     return args.join(QStringLiteral(", "));
 }
 
-core::Id Editor::annotate(const core::DrawnDimension& d)
+core::Id Editor::annotate(const core::DrawnDimension& given)
 {
+    core::DrawnDimension d = given;
+    core::parameters::applyAnnotationSettings(m_sketch, d);  // (a tolerance worked out from parameters)
     const Id id = m_sketch.addDrawnDimension(d);
     log(QStringLiteral("%1 = s.annotate(%2)").arg(name(m_sketch, id), annotationArgs(m_sketch, m_sketch.drawnDimension(id))));
     return id;
 }
 
-void Editor::setAnnotation(const core::DrawnDimension& d)
+void Editor::setAnnotation(const core::DrawnDimension& given)
 {
+    core::DrawnDimension d = given;
+    core::parameters::applyAnnotationSettings(m_sketch, d);
     m_sketch.setDrawnDimension(d);
     const core::DrawnDimension& now = m_sketch.drawnDimension(d.id);
     // All its settings (any may have gone back to a new one's), but the kind and what it measures,
@@ -1292,6 +1323,10 @@ void Editor::setAnnotation(const core::DrawnDimension& d)
          << QStringLiteral("text_height=") + number(now.textHeight)
          << QStringLiteral("color=") + annotationColor(now)
          << QStringLiteral("width=") + number(now.style.width);
+    if (!now.font.empty()) {
+        args << QStringLiteral("font=") + pyString(now.font);
+    }
+    args << toleranceArgs(now, true);
     if (now.kind == core::DrawnDimensionKind::Ordinate && now.refs.size() == 2) {
         args << QStringLiteral("origin=") + name(m_sketch, now.refs[1]);
     }

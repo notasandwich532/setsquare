@@ -4,6 +4,7 @@
 #include "ColorBar.h"
 #include "CommandPanel.h"
 #include "Document.h"
+#include "NumberInput.h"
 #include "SketchView.h"
 #include "Snapshot.h"
 #include "tools/AnnotateTool.h"
@@ -17,6 +18,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QToolButton>
@@ -51,6 +53,7 @@ struct Fixture
         tool().setKind(AnnotateTool::Kind::Auto);
         input<QDoubleSpinBox>("annotateTextHeight")->setValue(3.5);
         input<QDoubleSpinBox>("annotateWidth")->setValue(0.25);
+        input<QComboBox>("annotateTolerance")->setCurrentIndex(0);
     }
     ~Fixture() { saveSnapshot(view); }
 
@@ -296,4 +299,69 @@ TEST_CASE("Drawn dimensions: a stroke brush box takes them too (window: all insi
     // Crossing (right to left) over just its middle, with Ctrl: its colour off.
     drag({27, 1}, {23, 5}, Qt::ControlModifier);
     CHECK_FALSE(f.only().hasColor);
+}
+
+TEST_CASE("Annotate: a tolerance (from a parameter) and a font, from the panel", "[annotate]")
+{
+    Fixture f;
+    REQUIRE(f.doc.setParameter("tol", "0.05"));
+    f.click(25, 10);
+    f.click(25, 3);
+    REQUIRE(f.tool().current() != kNoId);
+
+    // Deviation: the panel's upper typed as a parameter, the lower as a number.
+    f.input<QComboBox>("annotateTolerance")->setCurrentIndex(static_cast<int>(Tolerance::Deviation));
+    CHECK(f.only().tolerance == Tolerance::Deviation);
+    auto* upper = f.input<ExpressionSpinBox>("annotateUpper");
+    upper->setFocus();
+    upper->selectAll();
+    QTest::keyClicks(upper, "tol * 2");
+    QTest::keyClick(upper, Qt::Key_Tab);
+    auto* lower = f.input<ExpressionSpinBox>("annotateLower");
+    lower->setFocus();
+    lower->selectAll();
+    QTest::keyClicks(lower, "-0.02");
+    QTest::keyClick(lower, Qt::Key_Tab);
+    CHECK(f.only().settings.at("upper") == "tol * 2");
+    CHECK(f.label(f.only()) == "30.00 +0.10/-0.02");
+    // Stacked: drawn as pieces (the value, then the two lines over each other, smaller).
+    const annotation::Graphics g = annotation::graphics(f.sketch(), f.only());
+    REQUIRE(g.parts.size() == 3);
+    CHECK(g.parts[0].text == "30.00");
+    CHECK(g.parts[1].text == "+0.10");
+    CHECK(g.parts[2].text == "-0.02");
+    CHECK(g.parts[1].height < g.parts[0].height);
+    CHECK(g.parts[1].at.x == g.parts[2].at.x);    // (one over the other)
+    CHECK(g.parts[1].at.y > g.parts[2].at.y);
+    CHECK(g.parts[1].at.x > g.parts[0].at.x);     // (after the value)
+
+    // It follows the parameter.
+    REQUIRE(f.doc.setParameter("tol", "0.1"));
+    CHECK(f.label(f.only()) == "30.00 +0.20/-0.02");
+
+    // Symmetric: one line; limits: in place of the value.
+    f.input<QComboBox>("annotateTolerance")->setCurrentIndex(static_cast<int>(Tolerance::Symmetric));
+    CHECK(f.label(f.only()) == "30.00 \xC2\xB1" "0.20");
+    CHECK(annotation::graphics(f.sketch(), f.only()).parts.empty());
+    f.input<QComboBox>("annotateTolerance")->setCurrentIndex(static_cast<int>(Tolerance::Limits));
+    CHECK(f.label(f.only()) == "30.20/29.98");
+
+    // The font.
+    auto* fonts = f.input<QListWidget>("fonts");
+    REQUIRE(fonts->count() > 1);
+    QListWidgetItem* other = fonts->item(0)->text() == QString::fromStdString(f.only().font) ? fonts->item(1) : fonts->item(0);
+    fonts->setCurrentItem(other);
+    CHECK(f.only().font == other->text().toStdString());
+
+    // Opened again: what the tolerance is worked out from.
+    const Id id = f.only().id;
+    f.tool().setCurrent(kNoId);
+    f.tool().setCurrent(id);
+    CHECK(f.input<ExpressionSpinBox>("annotateUpper")->expression() == "tol * 2");
+    CHECK(f.input<QComboBox>("annotateTolerance")->currentIndex() == static_cast<int>(Tolerance::Limits));
+
+    // (For the snapshot: deviation, on the canvas.)
+    f.input<QComboBox>("annotateTolerance")->setCurrentIndex(static_cast<int>(Tolerance::Deviation));
+    f.tool().panel()->hide();
+    f.view.fitAll();
 }

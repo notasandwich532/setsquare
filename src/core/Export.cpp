@@ -1222,27 +1222,34 @@ std::string writeSvg(const Sketch& s, const SvgOptions& o, SvgPieces* pieces)
                     out << indent << "  <path d=\"" << arrows << "\" fill=\"" << rgb(c) << '"'
                         << (opacity.empty() ? std::string() : " fill-opacity=\"" + opacity + '"') << " stroke=\"none\"/>\n";
                 }
-                const annotation::Graphics::Text& t = dg.text;
-                if (t.text.empty()) {
+                if (dg.text.text.empty()) {
                     continue;
                 }
-                const double em = t.height / annotation::kCapHeight;
+                // Its text: one line, or a stacked tolerance's pieces.
+                const std::vector<annotation::Graphics::Text> words = dg.parts.empty() ? std::vector{dg.text} : dg.parts;
                 if (pieces) {
                     // (cut out, to be drawn in its font: see toSvgPieces)
                     pieces->svgs.push_back(out.str() + "    </g>\n  </g>\n");
                     out.str({});
                     out << "  <g>\n    <g>\n";
-                    pieces->texts.push_back({{t.text, d->font, false, false, t.at.x - x0 + m, y1 - t.at.y + m, -t.angle,
-                                              em, 0.0, c, t.align}});
+                    std::vector<PlacedTextRun> drawn;
+                    for (const auto& t : words) {
+                        drawn.push_back({t.text, d->font, false, false, t.at.x - x0 + m, y1 - t.at.y + m, -t.angle,
+                                         t.height / annotation::kCapHeight, 0.0, c, t.align});
+                    }
+                    pieces->texts.push_back(std::move(drawn));
                     continue;
                 }
                 static const char* const anchors[] = {"start", "middle", "end"};
-                out << indent << "  <text xml:space=\"preserve\" x=\"0\" y=\"0\" transform=\"translate(" << X(t.at.x)
-                    << ' ' << Y(t.at.y) << ')' << (std::abs(t.angle) > 1e-9 ? " rotate(" + num(-t.angle) + ')' : std::string())
-                    << "\" font-family=\"'" << xmlEscape(d->font) << "'\" font-size=\"" << num(em) << "\" text-anchor=\""
-                    << anchors[std::clamp(t.align, 0, 2)] << "\" fill=\"" << rgb(c) << '"'
-                    << (opacity.empty() ? std::string() : " fill-opacity=\"" + opacity + '"') << '>' << xmlEscape(t.text)
-                    << "</text>\n";
+                for (const auto& t : words) {
+                    const double em = t.height / annotation::kCapHeight;
+                    out << indent << "  <text xml:space=\"preserve\" x=\"0\" y=\"0\" transform=\"translate(" << X(t.at.x)
+                        << ' ' << Y(t.at.y) << ')' << (std::abs(t.angle) > 1e-9 ? " rotate(" + num(-t.angle) + ')' : std::string())
+                        << "\" font-family=\"'" << xmlEscape(d->font) << "'\" font-size=\"" << num(em) << "\" text-anchor=\""
+                        << anchors[std::clamp(t.align, 0, 2)] << "\" fill=\"" << rgb(c) << '"'
+                        << (opacity.empty() ? std::string() : " fill-opacity=\"" + opacity + '"') << '>' << xmlEscape(t.text)
+                        << "</text>\n";
+                }
             }
             close();
         }
@@ -2108,25 +2115,27 @@ std::string toDxf(const Sketch& s, const DxfOptions& o)
             e.point(12, arrow[2]);
             e.point(13, arrow[2]);  // (a triangle: its last corner twice)
         }
-        const annotation::Graphics::Text& t = di.g.text;
-        const std::string words = dxfText(codePoints(t.text));
-        if (words.find_first_not_of(' ') == std::string::npos) {
-            continue;
+        // Its text: one line, or a stacked tolerance's pieces.
+        for (const annotation::Graphics::Text& t : di.g.parts.empty() ? std::vector{di.g.text} : di.g.parts) {
+            const std::string words = dxfText(codePoints(t.text));
+            if (words.find_first_not_of(' ') == std::string::npos) {
+                continue;
+            }
+            begin("TEXT", di.layer, di.look);
+            e.pair(100, "AcDbText");
+            e.point(10, t.at);
+            e.real(40, t.height);  // (capitals' height, as DXF's)
+            e.pair(1, words);
+            if (std::abs(t.angle) > 1e-9) {
+                e.real(50, std::fmod(std::fmod(t.angle, 360.0) + 360.0, 360.0));
+            }
+            e.pair(7, di.dim->font.empty() ? std::string("Standard") : styleForFont(di.dim->font, false, false));
+            if (t.align != 0) {
+                e.pair(72, t.align);  // centred / right: on the alignment point
+                e.point(11, t.at);
+            }
+            e.pair(100, "AcDbText");
         }
-        begin("TEXT", di.layer, di.look);
-        e.pair(100, "AcDbText");
-        e.point(10, t.at);
-        e.real(40, t.height);  // (capitals' height, as DXF's)
-        e.pair(1, words);
-        if (std::abs(t.angle) > 1e-9) {
-            e.real(50, std::fmod(std::fmod(t.angle, 360.0) + 360.0, 360.0));
-        }
-        e.pair(7, di.dim->font.empty() ? std::string("Standard") : styleForFont(di.dim->font, false, false));
-        if (t.align != 0) {
-            e.pair(72, t.align);  // centred / right: on the alignment point
-            e.point(11, t.at);
-        }
-        e.pair(100, "AcDbText");
     }
     const std::string entities = e.str();
 

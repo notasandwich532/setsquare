@@ -4,6 +4,7 @@
 #include "Sketch.h"
 
 #include <array>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -26,8 +27,16 @@ Vec2 coordinates(const Sketch& sketch, const DrawnDimension& d);
 std::string number(const Sketch& sketch, const DrawnDimension& d, double value);
 std::string number(const Sketch& sketch, const DrawnDimension& d);  // its own value
 // What it says: its text with <> replaced by the number (an ordinate's: "X<x>  Y<y>"; <x> and <y>
-// by each).
+// by each), on one line: with a tolerance, "50.00 ±0.10", "50.00 +0.10/-0.05", "50.10/49.95".
 std::string label(const Sketch& sketch, const DrawnDimension& d);
+// Whether a kind can have a tolerance (those that measure a size).
+bool tolerable(DrawnDimensionKind kind);
+
+// How wide a line of text is (mm) in a font at a capital height (mm). The app gives one that asks
+// the font; without, an estimate. (For laying out a stacked tolerance beside the value.)
+using TextWidth = std::function<double(const std::string& text, const std::string& font, double height)>;
+void setTextWidth(TextWidth width);
+double textWidth(const std::string& text, const std::string& font, double height);
 // The text a new one of a kind starts with: "<>", "R<>", "Ø<>", "<>°", "⌒<>"; a leader's "Note".
 std::string defaultText(DrawnDimensionKind kind);
 
@@ -52,6 +61,9 @@ struct Graphics
         double height = 0.0; // capital height, mm
         int align = 1;       // 0 left, 1 centre, 2 right
     } text;
+    // With a stacked tolerance: the pieces drawn instead of `text` (which is then all of it on one
+    // line, roughly where they are: for picking and extents), each placed, left aligned.
+    std::vector<Text> parts;
     Vec2 label;  // where its label is placed (what dragging it moves)
 };
 Graphics graphics(const Sketch& sketch, const DrawnDimension& d);

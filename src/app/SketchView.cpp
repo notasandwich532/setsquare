@@ -417,21 +417,26 @@ struct AnnotationText
     double left = 0.0;   // where it starts, from its anchor (at 100 px)
 };
 
-AnnotationText annotationText(const core::annotation::Graphics& g, const core::DrawnDimension& d,
+AnnotationText annotationText(const core::annotation::Graphics::Text& line, const core::DrawnDimension& d,
                               const std::function<QPointF(core::Vec2)>& toScreen, double zoom)
 {
     AnnotationText t;
     t.font = QFont(QString::fromStdString(d.font));
     t.font.setPixelSize(100);
-    t.text = QString::fromStdString(g.text.text);
+    t.text = QString::fromStdString(line.text);
     t.width = QFontMetricsF(t.font).horizontalAdvance(t.text);
-    t.left = -t.width * g.text.align / 2.0;
-    const double em = g.text.height / core::annotation::kCapHeight * zoom;  // px
-    const QPointF at = toScreen(g.text.at);
+    t.left = -t.width * line.align / 2.0;
+    const double em = line.height / core::annotation::kCapHeight * zoom;  // px
+    const QPointF at = toScreen(line.at);
     t.toScreen.translate(at.x(), at.y());
-    t.toScreen.rotate(-g.text.angle);
+    t.toScreen.rotate(-line.angle);
     t.toScreen.scale(em / 100.0, em / 100.0);
     return t;
+}
+AnnotationText annotationText(const core::annotation::Graphics& g, const core::DrawnDimension& d,
+                              const std::function<QPointF(core::Vec2)>& toScreen, double zoom)
+{
+    return annotationText(g.text, d, toScreen, zoom);
 }
 }  // namespace
 
@@ -462,11 +467,17 @@ void SketchView::drawAnnotation(QPainter& painter, const core::DrawnDimension& d
     }
     // The text (unless too small to read).
     if (g.text.height / core::annotation::kCapHeight * m_zoom >= 2.0 && !g.text.text.empty()) {
-        const AnnotationText t = annotationText(g, d, [this](core::Vec2 p) { return toScreen(p); }, m_zoom);
-        painter.setTransform(t.toScreen, true);
-        painter.setFont(t.font);
-        painter.setPen(ink);
-        painter.drawText(QPointF(t.left, 0), t.text);
+        // (a stacked tolerance: its pieces, each placed)
+        const std::vector<core::annotation::Graphics::Text> lines = g.parts.empty() ? std::vector{g.text} : g.parts;
+        const QTransform base = painter.transform();
+        for (const auto& line : lines) {
+            const AnnotationText t = annotationText(line, d, [this](core::Vec2 p) { return toScreen(p); }, m_zoom);
+            painter.setTransform(base);
+            painter.setTransform(t.toScreen, true);
+            painter.setFont(t.font);
+            painter.setPen(ink);
+            painter.drawText(QPointF(t.left, 0), t.text);
+        }
     }
     painter.restore();
 }

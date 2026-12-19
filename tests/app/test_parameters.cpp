@@ -406,6 +406,15 @@ TEST_CASE("The history rebuilds driven dimensions and parameters, text parameter
         t.anchor = ed.sketch().line(f.rect.sides[0]).p1;
         t.settings["height"] = "h * 2";
         ed.text(t);
+        DrawnDimension d;
+        d.kind = DrawnDimensionKind::Horizontal;
+        d.refs = {f.rect.sides[0]};
+        d.text = "<>";
+        d.font = "Times New Roman";
+        d.tolerance = Tolerance::Deviation;
+        d.settings["upper"] = "h / 10";
+        d.lower = -0.05;
+        ed.annotate(d);
     });
     const QStringList lines = f.doc.history().mid(start);
 
@@ -433,5 +442,13 @@ TEST_CASE("The history rebuilds driven dimensions and parameters, text parameter
     REQUIRE(b.texts().size() == 1);
     CHECK(b.texts().begin()->second.settings == a.texts().begin()->second.settings);
     CHECK(b.texts().begin()->second.height == Approx(8.0));
+    REQUIRE(b.drawnDimensions().size() == 1);
+    const DrawnDimension& da = a.drawnDimensions().begin()->second;
+    const DrawnDimension& db = b.drawnDimensions().begin()->second;
+    CHECK(db.font == "Times New Roman");
+    CHECK(db.tolerance == Tolerance::Deviation);
+    CHECK(db.settings == da.settings);
+    CHECK(db.upper == Approx(0.4));
+    CHECK(db.lower == Approx(-0.05));
     CHECK(f.length(f.rect.sides[1]) == Approx(45.0));  // span 180 / 4
 }

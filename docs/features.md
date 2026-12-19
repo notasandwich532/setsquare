@@ -440,6 +440,9 @@ Click an existing one to change it.
 | Origin | Ordinates only: the point x and y are measured from (default: the sketch's origin). Alt+click a point to pick it. |
 | Text | What it says; `<>` stands for the measured value (e.g. `4× Ø<> THRU`). Empty: the usual for its kind. A leader's text is its note. |
 | Decimals | Places after the point, or the drawing's. |
+| Tolerance | Not for ordinates, leaders or centre marks. **Symmetric** (`50.00 ±0.10`, on its line), **Deviation** (`+0.10` over `-0.05`, smaller, after the value) or **Limits** (the largest over the smallest, smaller, in place of the value). |
+| Upper, Lower | The tolerance's deviations, signed (usually upper above 0, lower below; symmetric: one, ±). A number, a sum, or using [parameters](#dimensions-and-parameters), which they then follow. |
+| Font | The font its text is in. |
 | Text height | The capital letters' height, in mm. For a centre mark this is **Size**: how far the cross's arms reach. |
 | Line width | The annotation's line width. |
 | Centre lines | Centre marks only: lines out from the cross to past the curve (off: the cross alone). |

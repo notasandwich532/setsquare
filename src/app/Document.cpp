@@ -557,10 +557,12 @@ bool Document::renameParameter(const QString& from, const QString& to, QString* 
         }
     }
     for (const auto& [id, d] : m_sketch.drawnDimensions()) {
-        const std::string renamedText = core::parameters::renamedRefs(d.text, was, b);
-        if (renamedText != d.text) {
-            core::DrawnDimension changed = working.drawnDimension(id);
-            changed.text = renamedText;
+        core::DrawnDimension changed = working.drawnDimension(id);
+        changed.text = core::parameters::renamedRefs(d.text, was, b);
+        for (auto& [key, expression] : changed.settings) {  // (its tolerance, worked out)
+            expression = core::parameters::renamed(expression, was, b);
+        }
+        if (changed.text != d.text || changed.settings != d.settings) {
             working.setDrawnDimension(changed);
         }
     }

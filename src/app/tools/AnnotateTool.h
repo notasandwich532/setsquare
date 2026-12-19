@@ -102,6 +102,10 @@ private:
     QDoubleSpinBox* m_width = nullptr;
     QSpinBox* m_drawingDecimals = nullptr;
     class QCheckBox* m_centerLines = nullptr;
+    class FontPicker* m_font = nullptr;
+    QComboBox* m_tolerance = nullptr;
+    QDoubleSpinBox* m_upper = nullptr;
+    QDoubleSpinBox* m_lower = nullptr;
     class QPushButton* m_originButton = nullptr;
     class QToolButton* m_originReset = nullptr;
     QWidget* m_originRow = nullptr;

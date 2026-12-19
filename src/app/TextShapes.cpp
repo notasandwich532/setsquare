@@ -1,5 +1,6 @@
 #include "TextShapes.h"
 
+#include <core/Annotations.h>
 #include <core/Geometry.h>
 #include <core/Parameters.h>
 #include <core/Solver.h>
@@ -2191,6 +2192,18 @@ QStringList families(const QString& search)
     out.removeDuplicates();
     return out;
 }
+
+// Annotations' text measured in its font (for laying out stacked tolerances), as the canvas draws
+// it: at 100 px, scaled to its em.
+const bool kAnnotationWidths = [] {
+    core::annotation::setTextWidth([](const std::string& text, const std::string& font, double height) {
+        QFont f(QString::fromStdString(font));
+        f.setPixelSize(100);
+        return QFontMetricsF(f).horizontalAdvance(QString::fromStdString(text)) / 100.0 * height
+            / core::annotation::kCapHeight;
+    });
+    return true;
+}();
 
 void addUserFonts()
 {

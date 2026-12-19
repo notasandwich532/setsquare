@@ -2432,6 +2432,34 @@ bool drawnDimensionKindFromString(const std::string& name, DrawnDimensionKind& o
     return false;
 }
 
+namespace
+{
+constexpr std::pair<Tolerance, const char*> kTolerances[] = {
+    {Tolerance::None, "none"}, {Tolerance::Symmetric, "symmetric"}, {Tolerance::Deviation, "deviation"},
+    {Tolerance::Limits, "limits"}};
+}  // namespace
+
+const char* toString(Tolerance tolerance)
+{
+    for (const auto& [k, n] : kTolerances) {
+        if (k == tolerance) {
+            return n;
+        }
+    }
+    return "none";
+}
+
+bool toleranceFromString(const std::string& name, Tolerance& out)
+{
+    for (const auto& [k, n] : kTolerances) {
+        if (name == n) {
+            out = k;
+            return true;
+        }
+    }
+    return false;
+}
+
 void Sketch::checkDrawnDimension(DrawnDimension& d) const
 {
     for (Id r : d.refs) {

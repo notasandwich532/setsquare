@@ -495,6 +495,17 @@ enum class DrawnDimensionKind
 const char* toString(DrawnDimensionKind kind);
 bool drawnDimensionKindFromString(const std::string& name, DrawnDimensionKind& out);
 
+// A drawn dimension's tolerance (see DrawnDimension::tolerance).
+enum class Tolerance
+{
+    None,
+    Symmetric,  // value ±upper, on its line
+    Deviation,  // value, then +upper over lower, stacked and smaller
+    Limits,     // value + upper over value + lower, stacked and smaller, in place of the value
+};
+const char* toString(Tolerance tolerance);  // "none", "symmetric", "deviation", "limits"
+bool toleranceFromString(const std::string& name, Tolerance& out);
+
 struct DrawnDimension
 {
     Id id = kNoId;
@@ -516,6 +527,14 @@ struct DrawnDimension
     // own it's drawn as plain geometry is: black when exported, the canvas's own colour on screen.
     StrokeStyle style;
     bool hasColor = false;
+    // Its tolerance (the kinds that measure a size: not ordinates, leaders or centre marks). The
+    // deviations are signed, as written: upper usually above 0, lower below (symmetric: upper only).
+    Tolerance tolerance = Tolerance::None;
+    double upper = 0.1;
+    double lower = -0.1;
+    // "upper" and "lower" worked out from the drawing's parameters (or a sum); see
+    // core::parameters::update. Those not here are plain values.
+    std::map<std::string, std::string> settings;
     Id sublayer = kNoId;
 };
 

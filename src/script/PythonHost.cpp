@@ -624,6 +624,33 @@ void dragPoints(const std::vector<Id>& points, double dx, double dy)
 
 // s.annotate / s.edit_annotation's settings, onto `d` (None: as it is). `at` last: where the label
 // goes depends on the rest.
+// An annotation's tolerance: its kind, and its deviations (numbers, or strings: a sum or using
+// parameters, then followed).
+void annotationTolerance(core::DrawnDimension& d, const py::object& tolerance, const py::object& upper,
+                         const py::object& lower)
+{
+    if (!tolerance.is_none()) {
+        if (!core::toleranceFromString(tolerance.cast<std::string>(), d.tolerance)) {
+            throw py::value_error("tolerance: 'none', 'symmetric', 'deviation' or 'limits'");
+        }
+        if (d.tolerance != core::Tolerance::None && !core::annotation::tolerable(d.kind)) {
+            throw py::value_error("only dimensions that measure a size take a tolerance (not ordinates, leaders or centre marks)");
+        }
+    }
+    for (const auto& [key, v, field] : {std::tuple{"upper", upper, &d.upper}, std::tuple{"lower", lower, &d.lower}}) {
+        if (v.is_none()) {
+            continue;
+        }
+        if (py::isinstance<py::str>(v)) {
+            d.settings[key] = v.cast<std::string>();
+        }
+        else {
+            *field = v.cast<double>();
+            d.settings.erase(key);
+        }
+    }
+}
+
 void annotationSettings(core::DrawnDimension& d, const py::object& at, const py::object& text,
                         const py::object& decimals, const py::object& textHeight, const py::object& width,
                         const py::object& color, const py::object& font, const py::object& origin,
@@ -1497,7 +1524,14 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         }, "Where its label is.")
         .def_property_readonly("shown", [annotationOf](const AnnotationH& a) {
             return core::annotation::label(sketch(), annotationOf(a.id));
-        }, "What it says: its value in place of <>, and the parameters it uses ($name) in it.")
+        }, "What it says: its value in place of <>, and the parameters it uses ($name) in it (a tolerance: on one "
+           "line, \"50.00 +0.10/-0.05\").")
+        .def_property_readonly("font", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).font; })
+        .def_property_readonly("tolerance", [annotationOf](const AnnotationH& a) {
+            return std::string(core::toString(annotationOf(a.id).tolerance));
+        }, "'none', 'symmetric', 'deviation' or 'limits'.")
+        .def_property_readonly("upper", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).upper; })
+        .def_property_readonly("lower", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).lower; })
         .def_property_readonly("text", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).text; },
                                "Its text, <> standing for the value.")
         .def_property_readonly("decimals", [annotationOf](const AnnotationH& a) -> py::object {
@@ -2161,7 +2195,7 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         .def("annotate", [](const SketchH&, const std::string& kind, py::object refs, py::object at, py::object text,
                             py::object decimals, py::object textHeight, py::object width, py::object color,
                             py::object font, py::object origin, py::object along, py::object tip, py::object flip,
-                            py::object lines) {
+                            py::object lines, py::object tolerance, py::object upper, py::object lower) {
             core::DrawnDimension d;
             if (!core::drawnDimensionKindFromString(kind, d.kind)) {
                 throw py::value_error("unknown kind '" + kind + "': aligned, horizontal, vertical, radius, diameter, "
@@ -2180,12 +2214,14 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 d.textHeight = 2.5;  // (its arms)
             }
             annotationSettings(d, at, text, decimals, textHeight, width, color, font, origin, along, tip, flip, lines);
+            annotationTolerance(d, tolerance, upper, lower);
             return wrap(editReturningId("Annotate", [&](Editor& ed) { return ed.annotate(d); }));
         }, py::arg("kind"), py::arg("refs") = py::none(), py::arg("at") = py::none(), py::arg("text") = py::none(),
            py::arg("decimals") = py::none(), py::arg("text_height") = py::none(), py::arg("width") = py::none(),
            py::arg("color") = py::none(), py::arg("font") = py::none(), py::arg("origin") = py::none(),
            py::arg("along") = py::none(), py::arg("tip") = py::none(), py::arg("flip") = py::none(),
-           py::arg("lines") = py::none(),
+           py::arg("lines") = py::none(), py::arg("tolerance") = py::none(), py::arg("upper") = py::none(),
+           py::arg("lower") = py::none(),
            "Draw a dimension (or note) on the drawing: it measures, never drives, and is shown and exported with it. "
            "kind: 'aligned', 'horizontal', 'vertical' (refs: two points, a point and a line, or a line), 'radius', "
            "'diameter' (a circle or arc), 'angle' (two lines; flip= 0-3 for which of the four), 'arc_length' (an arc), "
@@ -2195,17 +2231,20 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "goes. text: what it says, <> standing for the value (the default: '<>', 'R<>', 'Ø<>', '<>°', '⌒<>'; a "
            "leader's 'Note'). decimals: places after the point (None: the drawing's). text_height (mm, capital "
            "letters; 3.5), width (line width, mm; 0.25), color (none: black when exported, as curves without a stroke; \"none\" takes "
-           "one off), font.")
+           "one off), font. tolerance: 'none', 'symmetric' (value ±upper), 'deviation' (+upper over lower, "
+           "stacked) or 'limits' (value + upper over value + lower, stacked); upper and lower are signed "
+           "deviations (0.1 and -0.1 to start with), numbers or strings (a sum, or using parameters).")
         .def("edit_annotation", [](const SketchH&, py::handle item, py::object at, py::object text, py::object decimals,
                                    py::object textHeight, py::object width, py::object color, py::object font,
                                    py::object origin, py::object along, py::object tip, py::object flip,
-                                   py::object lines) {
+                                   py::object lines, py::object tolerance, py::object upper, py::object lower) {
             const Id id = idOf(item);
             if (!sketch().hasDrawnDimension(id)) {
                 throw py::value_error("not an annotation");
             }
             core::DrawnDimension d = sketch().drawnDimension(id);
             annotationSettings(d, at, text, decimals, textHeight, width, color, font, origin, along, tip, flip, lines);
+            annotationTolerance(d, tolerance, upper, lower);
             editReturningId("Edit annotation", [&](Editor& ed) {
                 ed.setAnnotation(d);
                 return id;
@@ -2214,7 +2253,8 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            py::arg("decimals") = py::none(), py::arg("text_height") = py::none(), py::arg("width") = py::none(),
            py::arg("color") = py::none(), py::arg("font") = py::none(), py::arg("origin") = py::none(),
            py::arg("along") = py::none(), py::arg("tip") = py::none(), py::arg("flip") = py::none(),
-           py::arg("lines") = py::none(),
+           py::arg("lines") = py::none(), py::arg("tolerance") = py::none(), py::arg("upper") = py::none(),
+           py::arg("lower") = py::none(),
            "Change an annotation (what's given; as Sketch.annotate's). decimals=-1: back to the drawing's.")
         .def_property_readonly("annotations", [](const SketchH&) {
             std::vector<Id> ids;

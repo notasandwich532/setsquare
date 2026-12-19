@@ -452,8 +452,131 @@ std::string number(const Sketch& s, const DrawnDimension& d)
     return number(s, d, value(s, d));
 }
 
+namespace
+{
+TextWidth& textWidthFn()
+{
+    static TextWidth fn;
+    return fn;
+}
+
+// A dimension's label cut where its value goes, with its tolerance: before and after the value
+// (parameters worked out), the value (and a symmetric tolerance, on its line), and a stacked
+// one's two lines.
+struct TolerancePieces
+{
+    std::string before, value, after, upper, lower;
+    bool stacked = false;
+};
+
+std::optional<TolerancePieces> tolerancePieces(const Sketch& s, const DrawnDimension& d)
+{
+    const size_t at = d.text.find("<>");
+    if (d.tolerance == Tolerance::None || !tolerable(d.kind) || at == std::string::npos) {
+        return std::nullopt;
+    }
+    TolerancePieces p;
+    p.before = d.text.substr(0, at);
+    p.after = d.text.substr(at + 2);
+    // An angle's degree sign goes with each number (the value's, and its tolerance's).
+    std::string unit;
+    const std::string degree = "\xC2\xB0";
+    if (d.kind == DrawnDimensionKind::Angle && p.after.starts_with(degree)) {
+        unit = degree;
+        p.after.erase(0, degree.size());
+    }
+    const double v = value(s, d);
+    const int places = d.decimals < 0 ? s.dimensionDecimals() : d.decimals;
+    // A deviation as written: signed, and nothing at all as 0.
+    auto deviation = [&](double x) {
+        if (std::abs(x) < 0.5 * std::pow(10.0, -places)) {
+            return std::string("0");
+        }
+        return (x > 0 ? "+" : "") + number(s, d, x) + unit;
+    };
+    switch (d.tolerance) {
+        case Tolerance::Symmetric:
+            p.value = number(s, d, v) + unit + " \xC2\xB1" + number(s, d, std::abs(d.upper)) + unit;  // ±
+            break;
+        case Tolerance::Deviation:
+            p.value = number(s, d, v) + unit;
+            p.upper = deviation(d.upper);
+            p.lower = deviation(d.lower);
+            p.stacked = true;
+            break;
+        default:  // Limits
+            p.upper = number(s, d, v + std::max(d.upper, d.lower)) + unit;
+            p.lower = number(s, d, v + std::min(d.upper, d.lower)) + unit;
+            p.stacked = true;
+            break;
+    }
+    // (any other <> after it: the value too)
+    for (size_t more = p.after.find("<>"); more != std::string::npos; more = p.after.find("<>", more)) {
+        p.after.replace(more, 2, number(s, d, v));
+    }
+    p.before = parameters::substitute(s, p.before);
+    p.after = parameters::substitute(s, p.after);
+    return p;
+}
+
+// A stacked tolerance laid out: `g.text` (the label on one line, where it goes) split into the
+// value, the tolerance's two lines (smaller, one over the other, centred on the value's
+// capitals) and what follows, each placed from its left end.
+void stack(Graphics& g, const TolerancePieces& p, const std::string& font)
+{
+    const Graphics::Text& line = g.text;
+    const double h = line.height, small = 0.6 * h, gap = 0.25 * h;
+    const std::string first = p.before + p.value;
+    const double w1 = first.empty() ? 0.0 : textWidth(first, font, h);
+    const double ws = std::max(textWidth(p.upper, font, small), textWidth(p.lower, font, small));
+    const double wa = p.after.empty() ? 0.0 : textWidth(p.after, font, h);
+    const double stackAt = w1 > 0 ? w1 + gap : 0.0;
+    const double afterAt = stackAt + ws + gap;
+    const double total = wa > 0 ? afterAt + wa : stackAt + ws;
+    const double a = line.angle * kPi / 180.0;
+    const Vec2 u = polar(a), up = perp(u);
+    const Vec2 start = sub(line.at, mul(u, total * line.align / 2.0));
+    auto place = [&](double along, double above) { return add(start, add(mul(u, along), mul(up, above))); };
+    const double middle = h / 2, between = 0.125 * small;  // (half the space between the two lines)
+    if (!first.empty()) {
+        g.parts.push_back({first, start, line.angle, h, 0});
+    }
+    g.parts.push_back({p.upper, place(stackAt, middle + between), line.angle, small, 0});
+    g.parts.push_back({p.lower, place(stackAt, middle - between - small), line.angle, small, 0});
+    if (!p.after.empty()) {
+        g.parts.push_back({p.after, place(afterAt, 0.0), line.angle, h, 0});
+    }
+}
+}  // namespace
+
+bool tolerable(DrawnDimensionKind kind)
+{
+    return kind != DrawnDimensionKind::Ordinate && kind != DrawnDimensionKind::Leader
+        && kind != DrawnDimensionKind::CenterMark;
+}
+
+void setTextWidth(TextWidth width)
+{
+    textWidthFn() = std::move(width);
+}
+
+double textWidth(const std::string& text, const std::string& font, double height)
+{
+    if (textWidthFn()) {
+        return textWidthFn()(text, font, height);
+    }
+    const auto letters = std::ranges::count_if(text, [](char c) { return (c & 0xC0) != 0x80; });  // (UTF-8)
+    return 0.55 * height / kCapHeight * static_cast<double>(letters);
+}
 std::string label(const Sketch& s, const DrawnDimension& d)
 {
+    if (const std::optional<TolerancePieces> t = tolerancePieces(s, d)) {
+        switch (d.tolerance) {
+            case Tolerance::Deviation: return t->before + t->value + ' ' + t->upper + '/' + t->lower + t->after;
+            case Tolerance::Limits: return t->before + t->upper + '/' + t->lower + t->after;
+            default: return t->before + t->value + t->after;
+        }
+    }
     std::string out = d.text;
     auto replaceAll = [&](const std::string& token, const std::string& with) {
         for (size_t at = out.find(token); at != std::string::npos; at = out.find(token, at + with.size())) {
@@ -508,6 +631,9 @@ Graphics graphics(const Sketch& s, const DrawnDimension& d)
         case DrawnDimensionKind::CenterMark: centerMark(b, s, d); break;
     }
     g.valid = !g.lines.empty() || !g.arcs.empty();
+    if (const std::optional<TolerancePieces> t = tolerancePieces(s, d); g.valid && t && t->stacked && !g.text.text.empty()) {
+        stack(g, *t, d.font);
+    }
     return g;
 }
 

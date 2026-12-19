@@ -4,6 +4,8 @@
 
 #include "../Document.h"
 #include "../Editor.h"
+#include "../FontPicker.h"
+#include "../NumberInput.h"
 #include "../SketchView.h"
 #include "../TextShapes.h"
 #include "../Theme.h"
@@ -36,6 +38,10 @@ double s_height = 3.5;
 double s_markSize = 2.5;  // (a centre mark's arms)
 bool s_centerLines = true;
 double s_width = 0.25;
+QString s_font;  // (empty: the default family)
+core::Tolerance s_tolerance = core::Tolerance::None;
+double s_upper = 0.1;
+double s_lower = -0.1;
 
 bool isPoint(const core::Sketch& s, Id id)
 {
@@ -182,6 +188,22 @@ void AnnotateTool::activate()
         places << QString::number(i);
     }
     m_decimals = m_panel->addChoice(QObject::tr("Decimals"), "annotateDecimals", places);
+    m_tolerance = m_panel->addChoice(QObject::tr("Tolerance"), "annotateTolerance",
+                                     {QObject::tr("None"), QObject::tr("Symmetric (±)"),
+                                      QObject::tr("Deviation (stacked)"), QObject::tr("Limits (stacked)")},
+                                     static_cast<int>(s_tolerance));
+    m_tolerance->setToolTip(QObject::tr("Symmetric: 50.00 ±0.10. Deviation: +0.10 over -0.05 after the value. "
+                                        "Limits: the largest over the smallest, in place of the value"));
+    m_upper = m_panel->addNumber(QObject::tr("Upper"), "annotateUpper", s_upper, -1e4, 1e4);
+    m_upper->setDecimals(4);
+    m_upper->setToolTip(QObject::tr("How far above the value it may be (a number, a sum, or using parameters)"));
+    m_lower = m_panel->addNumber(QObject::tr("Lower"), "annotateLower", s_lower, -1e4, 1e4);
+    m_lower->setDecimals(4);
+    m_lower->setToolTip(QObject::tr("How far below: usually negative (a number, a sum, or using parameters)"));
+    m_font = new FontPicker;
+    m_font->setObjectName(QStringLiteral("annotateFont"));
+    m_font->setFamily(s_font.isEmpty() ? textshapes::defaultFamily() : s_font);
+    m_panel->addWidget(QObject::tr("Font"), m_font);
     m_height = m_panel->addNumber(QObject::tr("Text height"), "annotateTextHeight", s_height, 0.1, 500.0);
     m_height->setDecimals(2);
     m_width = m_panel->addNumber(QObject::tr("Line width"), "annotateWidth", s_width, 0.0, 50.0);
@@ -202,6 +224,35 @@ void AnnotateTool::activate()
     });
     QObject::connect(m_text, &QLineEdit::textEdited, m_panel, [this] { applyPanel(); });
     QObject::connect(m_decimals, &QComboBox::currentIndexChanged, m_panel, [this] { applyPanel(); });
+    QObject::connect(m_tolerance, &QComboBox::currentIndexChanged, m_panel, [this](int i) {
+        if (m_syncing) {
+            return;
+        }
+        s_tolerance = static_cast<core::Tolerance>(i);
+        applyPanel();  // (first: the panel then shows the one being edited as it is now)
+        syncPanel();
+    });
+    QObject::connect(m_upper, &QDoubleSpinBox::valueChanged, m_panel, [this](double v) {
+        if (!m_syncing) {
+            s_upper = v;
+            applyPanel();
+        }
+    });
+    QObject::connect(m_lower, &QDoubleSpinBox::valueChanged, m_panel, [this](double v) {
+        if (!m_syncing) {
+            s_lower = v;
+            applyPanel();
+        }
+    });
+    // (A sum or a parameter typed in: the value may be the same, but what it follows isn't.)
+    QObject::connect(m_upper, &QAbstractSpinBox::editingFinished, m_panel, [this] { applyPanel(); });
+    QObject::connect(m_lower, &QAbstractSpinBox::editingFinished, m_panel, [this] { applyPanel(); });
+    QObject::connect(m_font, &FontPicker::familyChanged, m_panel, [this] {
+        if (!m_syncing) {
+            s_font = m_font->family();
+            applyPanel();
+        }
+    });
     QObject::connect(m_height, &QDoubleSpinBox::valueChanged, m_panel, [this](double v) {
         (editingMark() ? s_markSize : s_height) = v;
         applyPanel();
@@ -303,6 +354,17 @@ void AnnotateTool::syncPanel()
     m_panel->setRowVisible(m_text, !mark);
     m_panel->setRowVisible(m_decimals, !mark);
     m_panel->setRowVisible(m_centerLines, mark);
+    m_panel->setRowVisible(m_font, !mark);
+    // A tolerance: for those that measure a size.
+    const DrawnDimensionKind shownKind = m_current != kNoId ? s.drawnDimension(m_current).kind : drawnKindOf(kind());
+    const bool tolerable = core::annotation::tolerable(shownKind);
+    const auto tolerance = static_cast<core::Tolerance>(m_current != kNoId
+                                                            ? static_cast<int>(s.drawnDimension(m_current).tolerance)
+                                                            : static_cast<int>(s_tolerance));
+    m_panel->setRowVisible(m_tolerance, tolerable);
+    m_panel->setRowVisible(m_upper, tolerable && tolerance != core::Tolerance::None);
+    m_panel->setRowVisible(m_lower, tolerable && tolerance != core::Tolerance::None && tolerance != core::Tolerance::Symmetric);
+    m_panel->setRowLabel(m_upper, tolerance == core::Tolerance::Symmetric ? QObject::tr("±") : QObject::tr("Upper"));
     m_panel->setRowLabel(m_height, mark ? QObject::tr("Size") : QObject::tr("Text height"));
     m_height->setToolTip(mark ? QObject::tr("How far the cross's arms reach from the centre (and the centre lines past "
                                             "the curve)")
@@ -319,6 +381,22 @@ void AnnotateTool::syncPanel()
         m_height->setValue(d.textHeight);
         m_width->setValue(d.style.width);
         m_centerLines->setChecked(d.centerLines);
+        m_font->setFamily(QString::fromStdString(d.font));
+        m_tolerance->setCurrentIndex(static_cast<int>(d.tolerance));
+        // (A tolerance worked out from parameters: what it's worked out from, to change.)
+        for (const auto& [key, box] : {std::pair{"upper", m_upper}, std::pair{"lower", m_lower}}) {
+            auto* e = static_cast<ExpressionSpinBox*>(box);
+            if (box->hasFocus()) {
+                continue;
+            }
+            if (const auto it = d.settings.find(key); it != d.settings.end()) {
+                e->setExpression(QString::fromStdString(it->second));
+            }
+            else {
+                e->clearExpression();
+                box->setValue(key == std::string("upper") ? d.upper : d.lower);
+            }
+        }
     }
     else {
         m_height->setValue(mark ? s_markSize : s_height);
@@ -336,6 +414,21 @@ DrawnDimension AnnotateTool::fromPanel(DrawnDimension d) const
     d.textHeight = m_height ? m_height->value() : (d.kind == DrawnDimensionKind::CenterMark ? s_markSize : s_height);
     d.centerLines = m_centerLines ? m_centerLines->isChecked() : s_centerLines;
     d.style.width = m_width ? m_width->value() : s_width;
+    if (m_font) {
+        d.font = m_font->family().toStdString();
+    }
+    if (m_tolerance) {
+        d.tolerance = static_cast<core::Tolerance>(m_tolerance->currentIndex());
+        d.upper = m_upper->value();
+        d.lower = m_lower->value();
+        d.settings.clear();
+        for (const auto& [key, box] : {std::pair{"upper", m_upper}, std::pair{"lower", m_lower}}) {
+            const QString e = static_cast<ExpressionSpinBox*>(box)->expression();
+            if (!e.isEmpty()) {
+                d.settings[key] = e.toStdString();
+            }
+        }
+    }
     return d;
 }
 
@@ -496,7 +589,9 @@ std::optional<DrawnDimension> AnnotateTool::candidate(const std::vector<Id>& pic
         }
     }
     d = fromPanel(d);
-    d.font = textshapes::defaultFamily().toStdString();
+    if (d.font.empty()) {
+        d.font = textshapes::defaultFamily().toStdString();
+    }
     const core::Vec2 off = core::annotation::labelOffsetFor(s, d, at);
     d.labelX = off.x;
     d.labelY = off.y;

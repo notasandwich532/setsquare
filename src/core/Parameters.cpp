@@ -300,6 +300,21 @@ void update(Sketch& sketch, bool features)
         feature::syncPatternTexts(sketch);  // (patterns' copies of them, as they are now: turned with them)
     }
 
+    // Annotations' tolerances.
+    std::vector<DrawnDimension> tolerances;
+    for (const auto& [id, d] : sketch.drawnDimensions()) {
+        if (d.settings.empty()) {
+            continue;
+        }
+        DrawnDimension changed = d;
+        if (applyAnnotationSettings(sketch, changed)) {
+            tolerances.push_back(std::move(changed));
+        }
+    }
+    for (const DrawnDimension& d : tolerances) {
+        sketch.setDrawnDimension(d);
+    }
+
     // Patterns' and offsets' settings. (A pattern given a new count is made again, with a new id.)
     if (!features) {
         return;
@@ -464,6 +479,22 @@ bool applyTextSettings(const Sketch& sketch, Text& t)
         || t.minThickness != before.minThickness;
 }
 
+bool applyAnnotationSettings(const Sketch& sketch, DrawnDimension& d)
+{
+    const double upper = d.upper, lower = d.lower;
+    for (const auto& [key, expression] : d.settings) {
+        double v = 0.0;
+        try {
+            v = valueOf(sketch, expression);
+        }
+        catch (const SketchError& e) {
+            throw SketchError("annotation a" + std::to_string(d.id) + " (" + key + " = " + expression + "): " + e.what());
+        }
+        (key == "lower" ? d.lower : d.upper) = v;
+    }
+    return d.upper != upper || d.lower != lower;
+}
+
 std::string substitute(const Sketch& sketch, const std::string& text)
 {
     if (text.find('$') == std::string::npos) {
@@ -568,7 +599,8 @@ Users usersOf(const Sketch& sketch, const std::string& name)
         }
     }
     for (const auto& [id, d] : sketch.drawnDimensions()) {
-        if (refers(d.text)) {
+        const bool setting = std::ranges::any_of(d.settings, [&](const auto& kv) { return uses(kv.second); });
+        if (refers(d.text) || setting) {
             out.texts.push_back(id);
         }
     }
