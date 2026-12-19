@@ -291,6 +291,61 @@ TEST_CASE("Pattern panels: a count or spacing typed as a parameter follows it, a
     view.setTool(ToolKind::Select);
 }
 
+TEST_CASE("Pattern panel, editing: a plain spacing beside one worked out stays as it is; a count typed over a parameter is its own", "[parameters][ui]")
+{
+    // (slot_with_holes.setsq: the first spacing a parameter, the second plain; each OK made the
+    // second as many times bigger as it had gaps, and a count of 1 typed over "quantity" kept it.)
+    Document doc;
+    SketchView view(doc);
+    view.resize(1000, 700);
+    view.show();
+    view.resetView();
+    QString error;
+    REQUIRE(doc.setParameter("spacing", "10", &error));
+    REQUIRE(doc.setParameter("quantity", "4", &error));
+    Id c = kNoId;
+    doc.modify("circle", [&](Sketch& s) { c = s.addCircle(0, 0, 2); });
+    auto pattern = [&] {
+        for (const auto& [id, kc] : doc.sketch().constraints()) {
+            if (kc.type == ConstraintType::LinearPattern) {
+                return id;
+            }
+        }
+        return kNoId;
+    };
+    REQUIRE(view.tryEdit("pattern", [&](Editor& ed) {
+        feature::LinearPatternParams p{4, 10.0, 0.0, 4, -10.0};
+        ed.rectangularPattern({c}, p, {{"count", "quantity"}, {"count2", "quantity"}, {"spacing", "spacing"}});
+    }));
+    auto ok = [&] {
+        QCoreApplication::processEvents();
+        view.findChild<CommandPanel*>("commandPanel")->findChild<QPushButton*>("ok")->click();
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    };
+    for (int i = 0; i < 2; ++i) {
+        view.editFeature(pattern());
+        ok();
+        CHECK(feature::linearParams(doc.sketch().constraint(pattern())).spacing2 == Approx(-10.0));
+    }
+
+    view.editFeature(pattern());
+    QCoreApplication::processEvents();
+    auto* count2 = view.findChild<CommandPanel*>("commandPanel")->findChild<ExpressionCountBox*>("quantity2");
+    REQUIRE(count2 != nullptr);
+    CHECK(count2->expression() == "quantity");
+    count2->setFocus();
+    count2->selectAll();
+    QTest::keyClicks(count2, "1");
+    QTest::keyClick(count2, Qt::Key_Tab);
+    CHECK(count2->expression().isEmpty());
+    ok();
+    const Constraint& k = doc.sketch().constraint(pattern());
+    CHECK(feature::linearParams(k).count2 == 1);
+    CHECK(feature::linearParams(k).count == 4);
+    CHECK(!k.settings.contains("count2"));
+}
+
 TEST_CASE("Offset panel: a distance typed as a parameter follows it", "[parameters][ui]")
 {
     Document doc;

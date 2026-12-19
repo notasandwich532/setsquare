@@ -870,8 +870,13 @@ void RectangularPatternTool::buildPanel()
     m_direction = addPick(QObject::tr("Direction/s"), "direction",
                           QObject::tr("click a line for the first direction (or OK for the X/Y axes)"),
                           [this](Id id) { return isLine(id); }, false);
+    // Editing one whose spacing is worked out (a parameter, a sum): shown as a spacing (Spacing, not
+    // Extent), both directions' boxes then saying their spacings.
+    const std::map<std::string, std::string> worked = m_editing != kNoId ? s.constraint(m_editing).settings
+                                                                          : std::map<std::string, std::string>();
+    const bool bySpacing = worked.contains("spacing") || worked.contains("spacing2");
     m_distribution = panel()->addChoice(QObject::tr("Distribution"), "distribution",
-                                        {QObject::tr("Extent"), QObject::tr("Spacing")});
+                                        {QObject::tr("Extent"), QObject::tr("Spacing")}, bySpacing ? 1 : 0);
     const QStringList ways{QObject::tr("One Direction"), QObject::tr("Symmetric")};
     const int counts[2] = {p.count, p.count2};
     const double spacings[2] = {p.spacing, std::abs(p.spacing2)};
@@ -879,7 +884,7 @@ void RectangularPatternTool::buildPanel()
     const bool symmetric[2] = {p.symmetric, p.symmetric2};
     for (int d = 0; d < 2; ++d) {
         m_count[d] = panel()->addCount(QObject::tr("Quantity"), d == 0 ? "quantity" : "quantity2", counts[d], 1);
-        const double extent = spacings[d] * std::max(1, counts[d] - 1);
+        const double extent = bySpacing ? spacings[d] : spacings[d] * std::max(1, counts[d] - 1);
         m_distance[d] = panel()->addNumber(QObject::tr("Distance"), d == 0 ? "distance" : "distance2",
                                            signs[d] * extent, -1e6, 1e6);
         m_symmetric[d] = panel()->addChoice(QObject::tr("Direction"), d == 0 ? "symmetric" : "symmetric2", ways,
@@ -888,16 +893,14 @@ void RectangularPatternTool::buildPanel()
     if (m_editing != kNoId) {
         setPicked(m_objects, sources);
         setPickEnabled(m_objects, false);
-        // What it's worked out from, shown to change: a spacing as itself (Spacing, not Extent).
-        const auto& settings = s.constraint(m_editing).settings;
+        // What it's worked out from, shown to change.
         const char* countKeys[2] = {"count", "count2"};
         const char* spacingKeys[2] = {"spacing", "spacing2"};
         for (int d = 0; d < 2; ++d) {
-            if (const auto it = settings.find(countKeys[d]); it != settings.end()) {
+            if (const auto it = worked.find(countKeys[d]); it != worked.end()) {
                 static_cast<ExpressionCountBox*>(m_count[d])->setExpression(QString::fromStdString(it->second));
             }
-            if (const auto it = settings.find(spacingKeys[d]); it != settings.end()) {
-                m_distribution->setCurrentIndex(1);
+            if (const auto it = worked.find(spacingKeys[d]); it != worked.end()) {
                 static_cast<ExpressionSpinBox*>(m_distance[d])->setExpression(QString::fromStdString(it->second));
             }
         }

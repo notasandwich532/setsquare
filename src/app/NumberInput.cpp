@@ -95,6 +95,9 @@ bool ExpressionSpinBox::commitText()
     if (!ok) {
         m_expression = m_beforeExpression;
     }
+    if (ok) {
+        m_before = v;  // (first: setting it reads its text back, which must keep the expression)
+    }
     setValue(ok ? v : m_before);
     m_before = value();
     showExpression();
@@ -110,6 +113,7 @@ bool ExpressionSpinBox::setExpression(const QString& expression)
     }
     m_expression = usesNames ? expression.trimmed() : QString();
     m_beforeExpression = m_expression;
+    m_before = v;  // (first, as in commitText)
     setValue(v);
     m_before = value();
     showExpression();
@@ -178,15 +182,13 @@ bool ExpressionSpinBox::read(const QString& text, double& value) const
     if (!readWithNames(typed, value, usesNames) || value < minimum() || value > maximum()) {
         return false;
     }
-    // (What's typed, as it's read: an expression if it uses names. A number shown back after an
-    // expression is the expression's, so it keeps it.)
-    bool number = false;
-    typed.toDouble(&number);
+    // (What's typed, as it's read: an expression if it's more than a number. The number the
+    // expression came to, shown back unchanged, is still the expression's, so it keeps it; any other
+    // number is a value of its own.)
     if (usesNames) {
         m_expression = typed;
     }
-    else if (!(number && !m_expression.isEmpty() && std::abs(typed.toDouble() - value) < 1e-12
-               && textFromValue(value) == typed)) {
+    else if (!(!m_expression.isEmpty() && std::abs(value - m_before) < 1e-12 && textFromValue(value) == typed)) {
         m_expression.clear();
     }
     return true;
@@ -232,6 +234,9 @@ bool ExpressionCountBox::commitText()
     if (!ok) {
         m_expression = m_beforeExpression;
     }
+    if (ok) {
+        m_before = v;  // (first, as in ExpressionSpinBox::commitText)
+    }
     setValue(ok ? v : m_before);
     m_before = value();
     showExpression();
@@ -247,6 +252,7 @@ bool ExpressionCountBox::setExpression(const QString& expression)
     }
     m_expression = usesNames ? expression.trimmed() : QString();
     m_beforeExpression = m_expression;
+    m_before = static_cast<int>(std::lround(v));  // (first, as in commitText)
     setValue(static_cast<int>(std::lround(v)));
     m_before = value();
     showExpression();
@@ -323,7 +329,7 @@ bool ExpressionCountBox::read(const QString& text, int& value) const
     if (usesNames) {
         m_expression = typed;
     }
-    else if (!(!m_expression.isEmpty() && textFromValue(value) == typed)) {
+    else if (!(!m_expression.isEmpty() && value == m_before && textFromValue(value) == typed)) {
         m_expression.clear();
     }
     return true;
