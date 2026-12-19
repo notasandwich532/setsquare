@@ -29,8 +29,9 @@ int find(const Sketch& sketch, const std::string& name);
 // comes out as a value the dimension can't have).
 void update(Sketch& sketch);
 
-// Driven dimensions' values measured from the geometry as it is. True if a driven parameter that
-// something uses no longer matches its dimension: then update and solve again (core::solve does).
+// Driven dimensions' values measured from the geometry as it is, and driven parameters' with them.
+// True if a driven parameter that something uses changed: then update and solve again (core::solve
+// does).
 bool measure(Sketch& sketch);
 
 // What `expression` comes to with the drawing's parameters as they are. Throws SketchError.

@@ -246,13 +246,25 @@ bool measure(Sketch& sketch)
             // (a value no dimension can have, e.g. two points together: as it was)
         }
     }
-    bool stale = false;
-    for (const Parameter& p : sketch.parameters()) {
-        if (p.source != kNoId && sketch.hasConstraint(p.source)
-            && std::abs(sketch.constraint(p.source).value - p.value) > 1e-9 * std::max(1.0, std::abs(p.value))
-            && !usersOf(sketch, p.name).empty()) {
-            stale = true;
+    // Driven parameters take what their dimensions measure now (whether or not anything uses them:
+    // they're shown, and read by scripts); one something uses that changed needs working out again.
+    bool stale = false, changed = false;
+    std::vector<Parameter> all = sketch.parameters();
+    for (Parameter& p : all) {
+        if (p.source == kNoId || !sketch.hasConstraint(p.source) || !sketch.constraint(p.source).driven) {
+            continue;
         }
+        const double now = sketch.constraint(p.source).value;
+        if (std::abs(now - p.value) > 1e-9 * std::max(1.0, std::abs(p.value))) {
+            changed = true;
+            if (!usersOf(sketch, p.name).empty()) {
+                stale = true;
+            }
+        }
+        p.value = now;
+    }
+    if (changed) {
+        sketch.setParameters(std::move(all));
     }
     return stale;
 }

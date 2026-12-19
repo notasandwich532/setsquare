@@ -914,6 +914,7 @@ void Document::dragTo(double dx, double dy)
     }
     if (m_dragSolver->dragTo(dx, dy)) {
         m_dragSolver->writeBack(m_sketch);
+        core::parameters::measure(m_sketch);  // (driven dimensions and parameters, as it goes; what uses them: at the end)
         core::regions::carryFills(m_sketch, m_beforeDrag);  // (a filled shape: its fill along, as it goes)
         followProjections();
         textshapes::refreshPathTexts(m_sketch);
@@ -949,6 +950,7 @@ void Document::dragMove(double dx, double dy, double angle, core::Vec2 about)
     const core::Affine t = Editor::moveMap(dx, dy, angle, about);
     if (m_dragSolver->dragMap([&](core::Vec2 p) { return t.apply(p); })) {
         m_dragSolver->writeBack(m_sketch);
+        core::parameters::measure(m_sketch);
         for (const auto& [id, was] : m_dragTexts) {
             if (m_sketch.hasText(id)) {
                 core::Text onPoint = m_sketch.text(id);

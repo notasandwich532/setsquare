@@ -823,3 +823,25 @@ TEST_CASE("Driven dimensions: measuring only, in brackets, made by over-constrai
     CHECK(offered.contains("Save as Parameter..."));
     CHECK(f.sketch().constraint(e).driven);
 }
+
+TEST_CASE("Driven parameters follow a drag, used or not", "[constraints][driven]")
+{
+    Fixture f;
+    const Id l = f.line(0, 0, 30, 0);
+    Id r = kNoId;
+    f.doc.modify("dims", [&](Sketch& s) {
+        s.entity(s.line(l).p1).fixed = true;
+        r = s.addConstraint(CT::Distance, {l}, 30.0);
+        s.setConstraintDriven(r, true);
+    });
+    QString error;
+    REQUIRE(f.doc.dimensionToParameter(r, "reach", &error));  // (nothing uses it)
+    const Id end = f.sketch().line(l).p2;
+    f.doc.beginDrag({end});
+    f.doc.dragTo(10.0, 0.0);
+    CHECK(f.sketch().parameters().front().value == Approx(f.length(l)));  // as it goes
+    CHECK(f.length(l) > 31.0);
+    f.doc.endDrag();
+    CHECK(f.sketch().parameters().front().value == Approx(f.length(l)));  // and after
+    CHECK(f.sketch().constraint(r).value == Approx(f.length(l)));
+}
