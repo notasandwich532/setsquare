@@ -8,6 +8,8 @@
 
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QLabel>
+#include <QListWidget>
 #include <QMenu>
 #include <QDir>
 #include <QFileDialog>
@@ -123,6 +125,55 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(2);
+
+    // The pages: drawings of their own; the one shown is what's below.
+    auto* pagesBar = new QHBoxLayout;
+    pagesBar->setContentsMargins(6, 2, 4, 0);
+    auto* pagesLabel = new QLabel(tr("Pages"), this);
+    pagesLabel->setStyleSheet(QStringLiteral("font-weight: 600;"));
+    pagesBar->addWidget(pagesLabel);
+    pagesBar->addStretch();
+    auto* addPageButton = new QToolButton(this);
+    addPageButton->setObjectName(QStringLiteral("addPage"));
+    addPageButton->setText(QStringLiteral("+"));
+    addPageButton->setToolTip(tr("New page"));
+    addPageButton->setAutoRaise(true);
+    addPageButton->setPopupMode(QToolButton::InstantPopup);
+    auto* pageMenu = new QMenu(addPageButton);
+    pageMenu->addAction(tr("New Page"), this, &BrowserPanel::addPage);
+    pageMenu->addAction(tr("Duplicate This Page"), this, [this] { duplicatePage(m_doc.currentPage()); });
+    pageMenu->addAction(tr("Import File as New Pages..."), this, &BrowserPanel::importPages);
+    addPageButton->setMenu(pageMenu);
+    pagesBar->addWidget(addPageButton);
+    layout->addLayout(pagesBar);
+    m_pages = new QListWidget(this);
+    m_pages->setObjectName(QStringLiteral("pages"));
+    m_pages->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_pages->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    m_pages->setToolTip(tr("Click a page to show it; double-click (or F2) to rename it. Each page is a drawing of "
+                           "its own; the parameters are shared by all of them."));
+    layout->addWidget(m_pages);
+    connect(m_pages, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (m_fillingPages || row < 0 || row == m_doc.currentPage()) {
+            return;
+        }
+        QString why;
+        m_doc.showPage(row, &why);
+        say(why);
+    });
+    connect(m_pages, &QListWidget::itemChanged, this, [this](QListWidgetItem* item) {
+        if (m_fillingPages) {
+            return;
+        }
+        QString why;
+        if (!m_doc.renamePage(m_pages->row(item), item->text(), &why)) {
+            say(why);
+            rebuildPages();
+        }
+    });
+    connect(m_pages, &QListWidget::customContextMenuRequested, this, &BrowserPanel::showPagesMenu);
+    connect(&m_doc, &Document::pagesChanged, this, &BrowserPanel::rebuildPages);
+
     auto* bar = new QHBoxLayout;
     bar->setContentsMargins(4, 2, 4, 0);
     auto* add = new QToolButton(this);
@@ -136,8 +187,12 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
     addMenu->addAction(tr("New Sublayer"), this, &BrowserPanel::addSublayer);
     addMenu->addAction(tr("New Folder (with this layer)"), this, &BrowserPanel::addFolder);
     add->setMenu(addMenu);
-    bar->addWidget(add);
+    auto* layersLabel = new QLabel(tr("Layers"), this);
+    layersLabel->setStyleSheet(QStringLiteral("font-weight: 600;"));
+    bar->setContentsMargins(6, 4, 4, 0);
+    bar->addWidget(layersLabel);
     bar->addStretch();
+    bar->addWidget(add);
     layout->addLayout(bar);
     layout->addWidget(m_tree);
 
@@ -240,6 +295,7 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
         }
     });
     rebuild();
+    rebuildPages();
 }
 
 bool BrowserPanel::isLayerRow(const QTreeWidgetItem* item) const
@@ -635,4 +691,116 @@ void BrowserPanel::showMenu(const QPoint& at)
         menu.addAction(tr("Delete"), this, [this, id] { deleteSublayer(id); })->setEnabled(siblings.size() > 1);
     }
     menu.exec(m_tree->viewport()->mapToGlobal(at));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------------------------
+
+void BrowserPanel::rebuildPages()
+{
+    m_fillingPages = true;
+    m_pages->clear();
+    for (int i = 0; i < m_doc.pageCount(); ++i) {
+        auto* item = new QListWidgetItem(m_doc.pageName(i), m_pages);
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        if (i == m_doc.currentPage()) {
+            QFont bold = item->font();
+            bold.setBold(true);
+            item->setFont(bold);
+        }
+    }
+    m_pages->setCurrentRow(m_doc.currentPage());
+    // As tall as its pages (up to six; then it scrolls).
+    const int rows = std::clamp(m_doc.pageCount(), 1, 6);
+    m_pages->setFixedHeight(rows * m_pages->sizeHintForRow(0) + 2 * m_pages->frameWidth() + 2);
+    m_fillingPages = false;
+}
+
+void BrowserPanel::say(const QString& problem)
+{
+    if (!problem.isEmpty()) {
+        QMessageBox::warning(this, tr("Pages"), problem);
+    }
+}
+
+void BrowserPanel::addPage()
+{
+    QString why;
+    if (m_doc.addPage({}, &why) < 0) {
+        say(why);
+        return;
+    }
+    m_view.fitAll();
+    // (named "Page n": rename it straight away)
+    if (QListWidgetItem* item = m_pages->item(m_doc.currentPage())) {
+        m_pages->editItem(item);
+    }
+}
+
+void BrowserPanel::duplicatePage(int index)
+{
+    QString why;
+    if (m_doc.duplicatePage(index, &why) < 0) {
+        say(why);
+    }
+}
+
+void BrowserPanel::deletePage(int index, bool ask)
+{
+    if (ask && QMessageBox::question(this, tr("Delete page"),
+                                     tr("Delete the page %1 and everything on it?").arg(m_doc.pageName(index)))
+                   != QMessageBox::Yes) {
+        return;
+    }
+    QString why;
+    if (!m_doc.deletePage(index, &why)) {
+        say(why);
+    }
+}
+
+void BrowserPanel::importPages()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Import as New Pages"), QString(),
+                                                      tr("Setsquare drawings (*.setsq)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    const int before = m_doc.pageCount();
+    QString why;
+    m_doc.importPages(path, &why);
+    say(why);
+    if (m_doc.pageCount() != before) {
+        m_view.fitAll();
+    }
+}
+
+void BrowserPanel::showPagesMenu(const QPoint& at)
+{
+    QListWidgetItem* item = m_pages->itemAt(at);
+    const int index = item ? m_pages->row(item) : m_doc.currentPage();
+    QMenu menu(this);
+    menu.addAction(tr("New Page"), this, &BrowserPanel::addPage);
+    menu.addAction(tr("Import File as New Pages..."), this, &BrowserPanel::importPages);
+    if (item) {
+        menu.addSeparator();
+        menu.addAction(tr("Rename"), this, [this, item] { m_pages->editItem(item); });
+        menu.addAction(tr("Duplicate"), this, [this, index] { duplicatePage(index); });
+        QAction* up = menu.addAction(tr("Move Up"), this, [this, index] {
+            QString why;
+            m_doc.movePage(index, index - 1, &why);
+            say(why);
+        });
+        up->setEnabled(index > 0);
+        QAction* down = menu.addAction(tr("Move Down"), this, [this, index] {
+            QString why;
+            m_doc.movePage(index, index + 1, &why);
+            say(why);
+        });
+        down->setEnabled(index + 1 < m_doc.pageCount());
+        menu.addSeparator();
+        QAction* remove = menu.addAction(tr("Delete"), this, [this, index] { deletePage(index); });
+        remove->setEnabled(m_doc.pageCount() > 1);
+    }
+    menu.exec(m_pages->viewport()->mapToGlobal(at));
 }

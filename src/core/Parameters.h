@@ -64,6 +64,10 @@ struct Users
 };
 Users usersOf(const Sketch& sketch, const std::string& name);
 
+// A parameter renamed, and everywhere it's used: other parameters, dimensions, patterns and offsets,
+// texts and annotations (as $from, and their settings). (Its values aren't worked out again.)
+void rename(Sketch& sketch, const std::string& from, const std::string& to);
+
 // `expression` with the name `from` (whole, ignoring case) written as `to` instead. (A text
 // parameter's: its $from.)
 std::string renamed(const std::string& expression, const std::string& from, const std::string& to);

@@ -8,11 +8,14 @@
 #include <set>
 
 class Document;
+class QListWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class SketchView;
 
-// A Fusion-style browser: the drawing's layers (the first on top), and under each its sublayers.
+// The drawing's pages first (click one to show it; double-click to rename; the + button and the
+// right-click menu add, duplicate, import, reorder and delete them). Then a Fusion-style browser of
+// the page shown: its layers (the first on top), and under each its sublayers.
 // Each row has an eye (show/hide) and a marker for the active one: click it, or the name, to edit
 // that layer / sublayer. Other layers' geometry can't be used except by projecting it (Project);
 // other sublayers of the active layer show faded, as references. Double-click a name (or F2) to
@@ -42,9 +45,18 @@ public:
     void moveSelectionTo(core::Id sublayer);
     void addFolder();  // with the active layer in it (if it's in none)
     void setFolderVisible(core::Id folder, bool visible);  // all its layers
+    // Pages, as the buttons and menu do them.
+    void addPage();
+    void duplicatePage(int index);
+    void deletePage(int index, bool ask = true);
+    void importPages();
+    QListWidget* pagesList() const { return m_pages; }
 
 private:
     void rebuild();
+    void rebuildPages();
+    void showPagesMenu(const QPoint& at);
+    void say(const QString& problem);  // (a page refused: why)
     void showMenu(const QPoint& at);
     // A layer, sublayer or folder (its layers), as a drawing of its own (asks where).
     enum class Part { Layer, Sublayer, Folder };
@@ -57,6 +69,8 @@ private:
     Document& m_doc;
     SketchView& m_view;
     QTreeWidget* m_tree;
+    QListWidget* m_pages = nullptr;
+    bool m_fillingPages = false;
     bool m_rebuilding = false;
     QString m_shownKey;  // what the tree shows (to skip needless rebuilds)
     std::set<core::Id> m_collapsed;  // folders closed (here only: not part of the drawing)

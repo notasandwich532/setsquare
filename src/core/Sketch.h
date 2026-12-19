@@ -294,6 +294,7 @@ struct Parameter
     // A driven parameter: measured by this dimension (a driven one), its value always that
     // dimension's; `expression` is then unused. kNoId: worked out from `expression`.
     Id source = kNoId;
+    Id sourcePage = 0;  // (the page that dimension is on: see Sketch::pageId; elsewhere, its value as last measured)
     // A text parameter: its expression in double quotes ("Flange $rev"), for texts and annotations
     // to use as $name; `text` is what it comes to (see core/Parameters.h), `value` unused.
     std::string text;
@@ -650,6 +651,12 @@ public:
     int dimensionDecimals() const { return m_dimensionDecimals; }
     void setDimensionDecimals(int places);
 
+    // --- which page of its file this is (see the app's Document; 0: the only one) ---
+    // Parameters are shared by a file's pages; a driven one is measured on one of them
+    // (Parameter::sourcePage), and only there.
+    Id pageId() const { return m_pageId; }
+    void setPageId(Id id) { m_pageId = id; }
+
     // --- sublayers ---
     // Always at least one. New items go into the active one.
     const std::vector<Sublayer>& sublayers() const { return m_sublayers; }
@@ -840,6 +847,7 @@ private:
     std::map<Id, Image> m_images;
     std::map<Id, DrawnDimension> m_drawnDimensions;
     int m_dimensionDecimals = 2;
+    Id m_pageId = 0;
     std::vector<Parameter> m_parameters;
     void checkDrawnDimension(DrawnDimension& d) const;  // throws unless valid; puts refs in order
     // Throws unless every one of these items is in `layer` (or is the origin/axes).

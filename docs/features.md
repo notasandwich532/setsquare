@@ -17,6 +17,7 @@ Right-click the canvas for your most recently used tools.
 - [Dimensions and parameters](#dimensions-and-parameters)
 - [Appearance](#appearance)
 - [Annotating and measuring](#annotating-and-measuring)
+- [Pages](#pages)
 - [Layers, sublayers and folders](#layers-sublayers-and-folders)
 - [Reference images](#reference-images)
 - [Files: open, import, export and parts](#files-open-import-export-and-parts)
@@ -471,6 +472,30 @@ Starting it with geometry selected measures that.
 
 ---
 
+## Pages
+
+A drawing can have several **pages**, each a drawing of its own: its own geometry, layers, page
+setup and history. They're listed at the top of the Browser.
+
+- Click a page to show it. Double-click it (or F2) to rename it.
+- The **+** button adds a new page, duplicates the one shown, or imports a file's pages. Right-click
+  a page to rename, duplicate, move it up or down, or delete it.
+- **Parameters are shared** by every page: change one and each page using it follows. A change that
+  would break another page is refused, naming the page. A parameter used on another page can't
+  be deleted. Renaming one renames it on every page.
+- A driven parameter is measured on its own page; the others use what it last measured there.
+- Undo goes back across pages, showing the page each edit was on. Adding, deleting, renaming and
+  moving pages are undone too.
+- The **PDF** export has every page, each at its own size. The other exports are of the page shown.
+- File → **Import as New Pages...** (or Import, with Into: New pages) brings another `.setsq`'s pages
+  in as new pages, named after the file. Its parameters join the drawing's; where it shares a name
+  with one here, the one here is kept.
+
+A file with one page is the same as before, and an older version of Setsquare opens a file with
+several as its first page.
+
+---
+
 ## Layers, sublayers and folders
 
 The **Browser** panel lists the drawing's structure. Each row has an eye (show/hide) and a marker
@@ -571,7 +596,7 @@ it, and only the parameters it uses. It stays where it was; layers and sublayers
 |---|---|---|
 | **SVG** | The drawing as presentation view shows it, in mm, exact curves, layers kept. | Fills; Curves without a stroke (thin black); Construction (grey, dashed); The page (what's off it is cut off) or fitted round the drawing with a Margin; Text as outlines; Hatches as lines (for plotters and cutters); Dimensions and notes. |
 | **DXF** | AutoCAD 2004, mm, every curve exact, on your layers. | Stroke colours, line styles and weights; Fills (solid and hatched); Construction (own layer, switched off); Text as outlines; Dimensions and notes. |
-| **PDF** | The page at true size, with real, selectable text. | As SVG. |
+| **PDF** | Every page, each at true size, with real, selectable text. | As SVG. |
 | **PNG / JPG** | A picture at any resolution: the page, or the drawing with a margin round it. | Resolution (dpi, showing the size in pixels); Transparent background (where there's no page colour); Fills; Curves without a stroke; Construction; Dimensions and notes. |
 
 Curves you never gave a stroke export as thin black lines (unless unticked), and so do

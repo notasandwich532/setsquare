@@ -183,7 +183,8 @@ void update(Sketch& sketch, bool features)
     // Driven parameters whose dimension is gone, or drives now: ordinary ones, holding its value; a
     // dimension that drives then uses its parameter (so the link stays, and shows).
     for (Parameter& p : all) {
-        if (p.source == kNoId || (sketch.hasConstraint(p.source) && sketch.constraint(p.source).driven)) {
+        if (p.source == kNoId || p.sourcePage != sketch.pageId()  // (measured on another page: as it was there)
+            || (sketch.hasConstraint(p.source) && sketch.constraint(p.source).driven)) {
             continue;
         }
         if (sketch.hasConstraint(p.source)) {
@@ -212,8 +213,10 @@ void update(Sketch& sketch, bool features)
             throw SketchError("parameters use each other in a loop: " + loop + all[i].name);
         }
         if (all[i].source != kNoId) {
-            // Driven: what its dimension measures.
-            all[i].value = sketch.constraint(all[i].source).value;
+            // Driven: what its dimension measures (on another page: what it measured there).
+            if (all[i].sourcePage == sketch.pageId()) {
+                all[i].value = sketch.constraint(all[i].source).value;
+            }
             state[i] = State::Done;
             return all[i].value;
         }
@@ -406,7 +409,7 @@ bool measure(Sketch& sketch)
     bool stale = false, changed = false;
     std::vector<Parameter> all = sketch.parameters();
     for (Parameter& p : all) {
-        if (p.source == kNoId) {
+        if (p.source == kNoId || p.sourcePage != sketch.pageId()) {
             continue;
         }
         if (!sketch.hasConstraint(p.source) || !sketch.constraint(p.source).driven) {
@@ -611,6 +614,64 @@ Users usersOf(const Sketch& sketch, const std::string& name)
         }
     }
     return out;
+}
+
+void rename(Sketch& s, const std::string& was, const std::string& b)
+{
+    std::vector<Parameter> all = s.parameters();
+    for (Parameter& p : all) {
+        p.expression = renamed(p.expression, was, b);
+        if (sameName(p.name, was)) {
+            p.name = b;
+        }
+    }
+    s.setParameters(all);
+    std::vector<Id> constraints;
+    for (const auto& [id, c] : s.constraints()) {
+        constraints.push_back(id);
+    }
+    for (Id d : constraints) {
+        const Constraint& c = s.constraint(d);
+        if (!c.expression.empty()) {
+            s.setConstraintExpression(d, renamed(c.expression, was, b));
+        }
+        if (!s.constraint(d).settings.empty()) {
+            auto settings = s.constraint(d).settings;  // (a pattern's or offset's)
+            for (auto& [key, expression] : settings) {
+                expression = renamed(expression, was, b);
+            }
+            s.setConstraintSettings(d, settings);
+        }
+    }
+    // Texts and annotations using it ($was): $b (pattern copies of texts too; what they show is the same).
+    std::vector<Text> texts;
+    for (const auto& [id, t] : s.texts()) {
+        Text changed = t;
+        changed.text = renamedRefs(t.text, was, b);
+        for (auto& [key, expression] : changed.settings) {  // (its height, ..., worked out)
+            expression = renamed(expression, was, b);
+        }
+        if (changed.text != t.text || changed.settings != t.settings) {
+            texts.push_back(std::move(changed));
+        }
+    }
+    for (const Text& t : texts) {
+        s.setText(t);
+    }
+    std::vector<DrawnDimension> dims;
+    for (const auto& [id, d] : s.drawnDimensions()) {
+        DrawnDimension changed = d;
+        changed.text = renamedRefs(d.text, was, b);
+        for (auto& [key, expression] : changed.settings) {  // (its tolerance, worked out)
+            expression = renamed(expression, was, b);
+        }
+        if (changed.text != d.text || changed.settings != d.settings) {
+            dims.push_back(std::move(changed));
+        }
+    }
+    for (const DrawnDimension& d : dims) {
+        s.setDrawnDimension(d);
+    }
 }
 
 std::string renamed(const std::string& expression, const std::string& from, const std::string& to)

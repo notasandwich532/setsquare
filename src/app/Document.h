@@ -191,6 +191,27 @@ public:
     static constexpr qint64 kMaxImagePixels = 268'000'000;  // (about 1 GB while drawing it)
     void newSketch();
 
+    // --- pages ---
+    // A file holds pages: drawings of their own (geometry, layers, page setup, history), sharing
+    // the parameters. The one shown is sketch(); the PDF export has them all.
+    int pageCount() const { return static_cast<int>(m_pages.size()); }
+    int currentPage() const { return m_shown; }
+    QString pageName(int index) const;
+    // Another page shown. Not an undo step (undo goes back to where an edit was, showing it).
+    bool showPage(int index, QString* error = nullptr);
+    // Undo steps. A new page is empty (named "Page n" unless given), after the one shown, and shown.
+    int addPage(const QString& name = {}, QString* error = nullptr);
+    int duplicatePage(int index, QString* error = nullptr);  // (its copy after it, shown)
+    bool renamePage(int index, const QString& name, QString* error = nullptr);
+    bool deletePage(int index, QString* error = nullptr);  // (not the only one)
+    bool movePage(int from, int to, QString* error = nullptr);
+    // A .setsq file's pages as new pages after the one shown (the first of them shown), named after
+    // the file. Its parameters join the drawing's (those it shares by name: the drawing's).
+    bool importPages(const QString& path, QString* error = nullptr);
+    // A page's drawing as it is now: the shown one's sketch(); another's with the shared
+    // parameters worked out, and solved.
+    core::Sketch pageSketch(int index) const;
+
 signals:
     // Geometry and/or structure changed; listeners should repaint and re-query.
     void changed();
@@ -200,8 +221,32 @@ signals:
     void recorded(const QString& python);
     // An edit was refused: these constraints, and fixed geometry they act on, are in its way.
     void blocked(const std::vector<core::Id>& items);
+    // Pages added, renamed, deleted, moved, or another shown.
+    void pagesChanged();
 
 private:
+    // The pages: the one shown has its sketch and history in m_sketch and m_history (its entry's
+    // are empty); the others' are kept as they were left (shared by the undo steps holding them).
+    struct StoredPage
+    {
+        QString name;
+        std::shared_ptr<const core::Sketch> sketch;
+        QStringList history;
+        int recorder = core::kRecorderVersion;
+    };
+    std::vector<StoredPage> m_pages{StoredPage{}};
+    int m_shown = 0;
+    // The page shown kept (into m_pages), and another brought out to be shown, with the shared
+    // parameters (from the one before); *error if they don't work out there (it's shown anyway).
+    void stashShown();
+    void bringOut(int index, std::vector<core::Parameter> shared, QString* error);
+    // A change to the pages as one undo step (or part of the open transaction).
+    void pageEdit(const std::function<void()>& change);
+    // Applied to each page not shown (kept changed: part of the edit under way).
+    void forOtherPages(const std::function<void(core::Sketch&)>& change);
+    core::Id newPageId() const;
+    static void settle(core::Sketch& sketch);  // (solved, and what follows it brought up to date)
+
     void pushUndo(core::Sketch snapshot, QStringList history);
     // Replaces the current sketch with a new state as one undo step (or folds it into the
     // open transaction).
@@ -234,6 +279,8 @@ private:
         core::Sketch sketch;
         quint64 revision;
         QStringList history;  // the commands that built `sketch`
+        std::vector<StoredPage> pages;  // (and the pages then, the one shown)
+        int shown = 0;
     };
     std::vector<Snapshot> m_undo;
     std::vector<Snapshot> m_redo;
@@ -266,6 +313,8 @@ private:
     int m_transactionDepth = 0;
     core::Sketch m_beforeTransaction;
     QStringList m_historyBeforeTransaction;
+    std::vector<StoredPage> m_pagesBeforeTransaction;
+    int m_shownBeforeTransaction = 0;
     quint64 m_revisionBeforeTransaction = 0;
     bool m_transactionChanged = false;
 

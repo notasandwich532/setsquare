@@ -25,6 +25,9 @@ public:
                  QWidget* parent = nullptr);
 
     bool readable() const { return m_readable; }
+    // A Setsquare drawing, as new pages (Document::importPages) rather than into this one.
+    bool asNewPages() const;
+    static constexpr int kNewPages = -1;
     QString error() const { return m_error; }
 
     importer::Options options() const;  // (Placement::Center: `at` is the caller's to set)

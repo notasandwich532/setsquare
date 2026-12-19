@@ -440,7 +440,9 @@ Constraint constraintFromJson(const json& j)
 }
 }  // namespace
 
-std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::string>* history, int recorder)
+namespace
+{
+json docOf(const Sketch& sketch, const std::vector<std::string>* history, int recorder)
 {
     json entities = json::array();
     for (const auto& [id, e] : sketch.entities()) {
@@ -469,6 +471,9 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
             if (p.source != kNoId) {
                 j["dimension"] = p.source;  // (driven: measured by it)
                 j["value"] = p.value;
+                if (p.sourcePage != 0) {
+                    j["dimension_page"] = p.sourcePage;
+                }
             }
             if (!p.comment.empty()) {
                 j["comment"] = p.comment;
@@ -633,6 +638,9 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
     if (sketch.dimensionDecimals() != 2) {
         doc["dimension_decimals"] = sketch.dimensionDecimals();
     }
+    if (sketch.pageId() != 0) {
+        doc["page_id"] = sketch.pageId();
+    }
     json sublayers = json::array();
     for (const Sublayer& l : sketch.sublayers()) {
         json j{{"id", l.id}, {"name", l.name}, {"layer", l.layer}};
@@ -707,13 +715,12 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
         doc["history"] = *history;
         doc["recorder"] = recorder;
     }
-    return compact ? doc.dump() : doc.dump(2) + "\n";
+    return doc;
 }
 
-Sketch fromJson(const std::string& text, std::vector<std::string>* history, int* recorder)
+Sketch sketchOf(const json& doc, std::vector<std::string>* history, int* recorder)
 {
-    try {
-        const json doc = json::parse(text);
+    {
         const std::string format = doc.value("format", std::string());
         if (format != kFormat) {
             throw SketchError("not a Setsquare sketch file");
@@ -923,6 +930,7 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
             sketch.insertText(t);
         }
         sketch.setDimensionDecimals(doc.value("dimension_decimals", 2));
+        sketch.setPageId(doc.value("page_id", Id{0}));
         for (const json& j : doc.value("drawn_dimensions", json::array())) {
             DrawnDimension d;
             d.id = j.at("id").get<Id>();
@@ -992,6 +1000,7 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
             p.expression = j.at("expression").get<std::string>();
             p.comment = j.value("comment", std::string());
             p.source = j.value("dimension", Id{kNoId});
+            p.sourcePage = j.value("dimension_page", Id{0});
             p.value = j.value("value", 0.0);
             params.push_back(std::move(p));
         }
@@ -1011,6 +1020,70 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
             *recorder = doc.value("recorder", 0);
         }
         return sketch;
+    }
+}
+}  // namespace
+
+std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::string>* history, int recorder)
+{
+    const json doc = docOf(sketch, history, recorder);
+    return compact ? doc.dump() : doc.dump(2) + "\n";
+}
+
+Sketch fromJson(const std::string& text, std::vector<std::string>* history, int* recorder)
+{
+    try {
+        return sketchOf(json::parse(text), history, recorder);
+    }
+    catch (const json::exception& e) {
+        throw SketchError(std::string("malformed sketch file: ") + e.what());
+    }
+}
+
+std::string toJson(const std::vector<PageOut>& pages, int shown, bool compact)
+{
+    if (pages.empty()) {
+        throw SketchError("a drawing has at least one page");
+    }
+    // The first page as a drawing of its own (what a single page file is: older versions read it),
+    // the rest after it.
+    json doc = docOf(*pages[0].sketch, pages[0].history, pages[0].recorder);
+    if (pages.size() > 1 || !pages[0].name.empty()) {
+        doc["page_name"] = pages[0].name;
+    }
+    if (pages.size() > 1) {
+        json more = json::array();
+        for (size_t i = 1; i < pages.size(); ++i) {
+            more.push_back({{"name", pages[i].name}, {"sketch", docOf(*pages[i].sketch, pages[i].history, pages[i].recorder)}});
+        }
+        doc["more_pages"] = std::move(more);
+        doc["shown_page"] = shown;
+    }
+    return compact ? doc.dump() : doc.dump(2) + "\n";
+}
+
+std::vector<PageData> pagesFromJson(const std::string& text, int* shown)
+{
+    try {
+        const json doc = json::parse(text);
+        std::vector<PageData> pages(1);
+        pages[0].name = doc.value("page_name", std::string());
+        pages[0].sketch = sketchOf(doc, &pages[0].history, &pages[0].recorder);
+        for (const json& j : doc.value("more_pages", json::array())) {
+            PageData p;
+            p.name = j.value("name", std::string());
+            try {
+                p.sketch = sketchOf(j.at("sketch"), &p.history, &p.recorder);
+            }
+            catch (const SketchError& e) {
+                throw SketchError("page \"" + p.name + "\": " + e.what());
+            }
+            pages.push_back(std::move(p));
+        }
+        if (shown) {
+            *shown = std::clamp(doc.value("shown_page", 0), 0, static_cast<int>(pages.size()) - 1);
+        }
+        return pages;
     }
     catch (const json::exception& e) {
         throw SketchError(std::string("malformed sketch file: ") + e.what());

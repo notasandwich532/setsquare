@@ -488,6 +488,10 @@ void MainWindow::importDrawing(const QString& given)
     if (dialog.exec() != QDialog::Accepted) {
         return;
     }
+    if (dialog.asNewPages()) {
+        importAsPages(path);
+        return;
+    }
     importer::Options options = dialog.options();
     if (options.placement == importer::Placement::Center) {
         options.at = m_view->toWorld(QPointF(m_view->width() / 2.0, m_view->height() / 2.0));
@@ -502,6 +506,28 @@ void MainWindow::importDrawing(const QString& given)
         m_view->fitAll();
     }
     statusBar()->showMessage(tr("Imported %1: %2").arg(QFileInfo(path).fileName(), report.summary()), 10000);
+}
+
+void MainWindow::importAsPages(const QString& given)
+{
+    QString path = given;
+    if (path.isEmpty()) {
+        path = QFileDialog::getOpenFileName(this, tr("Import as New Pages"), QString(), tr("Setsquare drawings (*.setsq)"));
+        if (path.isEmpty()) {
+            return;
+        }
+    }
+    QString error;
+    const int before = m_doc->pageCount();
+    if (!m_doc->importPages(path, &error) && m_doc->pageCount() == before) {
+        QMessageBox::warning(this, tr("Import"), error);
+        return;
+    }
+    m_view->fitAll();
+    statusBar()->showMessage(error.isEmpty() ? tr("Imported %1 as %n new page(s)", nullptr, m_doc->pageCount() - before)
+                                                   .arg(QFileInfo(path).fileName())
+                                             : error,
+                             10000);
 }
 
 void MainWindow::saveSelection(const QString& given)
@@ -1077,6 +1103,11 @@ void MainWindow::createActions()
     importAction->setToolTip(tr("Bring in an SVG or DXF drawing (its curves, strokes and fills; each of its layers held "
                                 "together as a group), or a Setsquare drawing with everything it has"));
     connect(importAction, &QAction::triggered, this, [this] { importDrawing(); });
+    auto* importPages = fileMenu->addAction(tr("Import as New &Pages..."));
+    importPages->setObjectName(QStringLiteral("importPagesAction"));
+    importPages->setToolTip(tr("A Setsquare drawing's pages as new pages of this one (its parameters join this "
+                               "drawing's)"));
+    connect(importPages, &QAction::triggered, this, [this] { importAsPages(); });
     m_saveSelection = fileMenu->addAction(tr("Save Se&lection As..."));
     m_saveSelection->setObjectName(QStringLiteral("saveSelectionAction"));
     m_saveSelection->setToolTip(tr("What's selected as a drawing of its own (with what it's built on, the constraints, "

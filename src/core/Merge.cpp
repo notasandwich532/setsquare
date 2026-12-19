@@ -786,15 +786,17 @@ std::map<Id, Id> placeSublayers(Sketch& to, const Sketch& from, const std::set<I
     return out;
 }
 
-// Driven parameters' dimensions as they're numbered in the copy; one not copied: a plain value.
-void remapSources(std::vector<Parameter>& params, const std::map<Id, Id>& ids)
+// Driven parameters' dimensions as they're numbered in the copy (on `fromPage`, the page they're
+// copied from; on `toPage` now); one not copied, or on another page: a plain value.
+void remapSources(std::vector<Parameter>& params, const std::map<Id, Id>& ids, Id fromPage, Id toPage)
 {
     for (Parameter& p : params) {
         if (p.source == kNoId) {
             continue;
         }
-        if (const auto it = ids.find(p.source); it != ids.end()) {
+        if (const auto it = ids.find(p.source); it != ids.end() && p.sourcePage == fromPage) {
             p.source = it->second;
+            p.sourcePage = toPage;
         }
         else {
             p.source = kNoId;
@@ -807,7 +809,7 @@ void remapSources(std::vector<Parameter>& params, const std::map<Id, Id>& ids)
 
 // Parameters the constraints use (their expressions and settings), and the ones those use; and
 // driven ones measured by a dimension copied (`ids`: from's to made's).
-std::vector<Parameter> parametersUsed(const Sketch& from, const Sketch& made, const std::map<Id, Id>& ids)
+std::vector<Parameter> parametersUsed(const Sketch& from, const Sketch& made, const std::map<Id, Id>& ids, Id toPage)
 {
     std::set<std::string> names;
     std::vector<std::string> todo;
@@ -858,11 +860,11 @@ std::vector<Parameter> parametersUsed(const Sketch& from, const Sketch& made, co
     }
     std::vector<Parameter> out;
     for (const Parameter& p : from.parameters()) {
-        if (names.contains(lower(p.name)) || (p.source != kNoId && ids.contains(p.source))) {
+        if (names.contains(lower(p.name)) || (p.source != kNoId && p.sourcePage == from.pageId() && ids.contains(p.source))) {
             out.push_back(p);
         }
     }
-    remapSources(out, ids);
+    remapSources(out, ids, from.pageId(), toPage);
     return out;
 }
 
@@ -924,7 +926,7 @@ Report insert(Sketch& drawing, const Sketch& part, const Options& options)
             ++report.parameters;
         }
     }
-    remapSources(added, report.ids);
+    remapSources(added, report.ids, part.pageId(), drawing.pageId());
     all.insert(all.end(), added.begin(), added.end());
     if (report.parameters > 0) {
         drawing.setParameters(std::move(all));
@@ -1048,7 +1050,7 @@ Sketch extract(const Sketch& from, const std::vector<Id>& items, const std::vect
     out.setPage(from.page());  // (its frame: for what's on it to come too)
     Copier(out, from, &keep, placed, {0, 0}, false, report).run();
     out.setDimensionDecimals(from.dimensionDecimals());
-    out.setParameters(parametersUsed(from, out, report.ids));
+    out.setParameters(parametersUsed(from, out, report.ids, out.pageId()));
     parameters::update(out);
     if (ids) {
         *ids = report.ids;

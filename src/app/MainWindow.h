@@ -38,6 +38,8 @@ public:
     void insertImage(const QString& path = {});
     // File > Import: an SVG or DXF drawing (empty path: ask which), with its options.
     void importDrawing(const QString& path = {});
+    // A .setsq file's pages as new pages (asks which file, without one).
+    void importAsPages(const QString& path = {});
     // What's selected, as a drawing of its own (asks where, unless given).
     void saveSelection(const QString& path = {});
 

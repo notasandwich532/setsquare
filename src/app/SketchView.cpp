@@ -103,6 +103,19 @@ SketchView::SketchView(Document& document, QWidget* parent)
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(200, 150);
     connect(&m_doc, &Document::changed, this, &SketchView::onDocumentChanged);
+    // Another page shown: what was being done and picked was on the one before; the new one fitted.
+    connect(&m_doc, &Document::pagesChanged, this, [this] {
+        if (m_doc.sketch().pageId() == m_pageShown) {
+            return;
+        }
+        m_pageShown = m_doc.sketch().pageId();
+        if (m_tool) {
+            m_tool->cancel();
+        }
+        setSelection({});
+        setHovered(core::kNoId);
+        fitAll();
+    });
     // A refused edit: show what's in its way.
     connect(&m_doc, &Document::blocked, this, [this](const std::vector<core::Id>& items) {
         if (!items.empty()) {

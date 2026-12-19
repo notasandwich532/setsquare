@@ -380,6 +380,9 @@ Browser, and **File → Import…** for `.setsq` files.
 ### Document and window
 ```python
 doc.save(path)  doc.open(path)  doc.new()  doc.undo()  doc.redo()  doc.path  doc.modified
+doc.pages  doc.page                     # the pages' names, in order; the one shown (`s` is its drawing)
+doc.show_page("Template")               # by name or index; doc.add_page(name=None), doc.duplicate_page(page),
+doc.rename_page(page, name)  doc.delete_page(page)  doc.move_page(page, to)  doc.import_pages(path)
 doc.export_svg(path, fills=True, undecorated=True, construction=False, margin=2)  # as presentation view, in mm
 doc.export_dxf(path, styles=True, construction=False, fills=True)  # exact geometry, DXF 2004, mm
 doc.export_pdf(path, fills=True, undecorated=True, construction=False, margin=2)  # the page, true size; text selectable

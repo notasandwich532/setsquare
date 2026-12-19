@@ -419,6 +419,7 @@ private:
     bool m_showingQuickZoom = false;
     class QTimer* m_wheelSettled = nullptr;
     quint64 m_documentStamp = 0;  // counts the document's changes
+    core::Id m_pageShown = 0;     // (which page: another shown, the view starts afresh on it)
     quint64 m_previewStamp = 0;   // and the image preview's
     core::Id m_editFeature = core::kNoId;  // the pattern the next pattern command edits
     // Settings panel for the tools that have settings but no command (fillet, polygon, ...).

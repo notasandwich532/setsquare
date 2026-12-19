@@ -38,6 +38,7 @@ ImportDialog::ImportDialog(const QString& path, const QString& sublayer, bool ha
                     static_cast<int>(importer::Into::NewLayer));
     if (m_sketchFile) {
         m_into->setItemText(1, tr("New sublayers (its own) in this layer"));
+        m_into->addItem(tr("New pages (its own: drawings of their own here)"), kNewPages);
     }
     m_into->setCurrentIndex(m_sketchFile ? 2 : 1);
     form->addRow(tr("Into"), m_into);
@@ -166,7 +167,7 @@ void ImportDialog::reread()
 importer::Options ImportDialog::options() const
 {
     importer::Options o;
-    o.into = static_cast<importer::Into>(m_into->currentData().toInt());
+    o.into = asNewPages() ? importer::Into::NewLayer : static_cast<importer::Into>(m_into->currentData().toInt());
     o.keepLayers = m_keepLayers->isChecked();
     o.usePage = m_usePage->isVisible() && m_usePage->isChecked();
     o.placement = static_cast<importer::Placement>(m_placement->currentData().toInt());
@@ -249,4 +250,8 @@ void ImportDialog::readSketchFile()
         m_error = QString::fromStdString(e.what());
         m_summary->setText(tr("Can't import this: %1").arg(m_error));
     }
+}
+bool ImportDialog::asNewPages() const
+{
+    return m_into && m_into->currentData().toInt() == kNewPages;
 }

@@ -283,6 +283,25 @@ core::Color colorArg(py::handle h)
     throw py::type_error("a colour is '#rrggbb' or an (r, g, b[, a]) tuple");
 }
 
+// A page, by name (ignoring case) or index.
+int pageIndex(py::handle page)
+{
+    if (py::isinstance<py::int_>(page)) {
+        const int i = page.cast<int>();
+        if (i < 0 || i >= doc().pageCount()) {
+            throw py::value_error("there's no page " + std::to_string(i));
+        }
+        return i;
+    }
+    const QString name = QString::fromStdString(page.cast<std::string>());
+    for (int i = 0; i < doc().pageCount(); ++i) {
+        if (doc().pageName(i).compare(name, Qt::CaseInsensitive) == 0) {
+            return i;
+        }
+    }
+    throw py::value_error("there's no page called " + name.toStdString());
+}
+
 // A text's setting given as a number (a plain value) or a string (a sum, or using parameters: kept
 // in Text::settings, worked out when the text's made).
 void setTextSetting(core::Text& t, const char* key, py::handle v, double& field)
@@ -3090,6 +3109,73 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
 
     py::class_<DocumentH>(m, "Document")
         .def_property_readonly("sketch", [](const DocumentH&) { return SketchH{}; })
+        .def_property_readonly("pages", [](const DocumentH&) {
+            std::vector<std::string> names;
+            for (int i = 0; i < doc().pageCount(); ++i) {
+                names.push_back(doc().pageName(i).toStdString());
+            }
+            return names;
+        }, "The drawing's pages, by name, in order (each a drawing of its own; parameters are shared).")
+        .def_property_readonly("page", [](const DocumentH&) { return doc().pageName(doc().currentPage()).toStdString(); },
+                               "The page shown (that `s` is).")
+        .def("show_page", [](const DocumentH&, py::handle page) {
+            const int i = pageIndex(page);
+            Call call;
+            QString error;
+            if (!call.target().showPage(i, &error)) {
+                throw py::value_error(error.toStdString());
+            }
+        }, py::arg("page"), "Show a page (by name or index): `s` is then that page's drawing.")
+        .def("add_page", [](const DocumentH&, py::object name) {
+            Call call;
+            QString error;
+            if (call.target().addPage(name.is_none() ? QString() : QString::fromStdString(name.cast<std::string>()), &error) < 0) {
+                throw py::value_error(error.toStdString());
+            }
+            return call.target().pageName(call.target().currentPage()).toStdString();
+        }, py::arg("name") = py::none(), "A new, empty page after the one shown, and shown; returns its name.")
+        .def("duplicate_page", [](const DocumentH&, py::handle page) {
+            const int i = pageIndex(page);
+            Call call;
+            QString error;
+            if (call.target().duplicatePage(i, &error) < 0) {
+                throw py::value_error(error.toStdString());
+            }
+            return call.target().pageName(call.target().currentPage()).toStdString();
+        }, py::arg("page"), "A copy of a page after it, shown; returns its name.")
+        .def("rename_page", [](const DocumentH&, py::handle page, const std::string& name) {
+            const int i = pageIndex(page);
+            Call call;
+            QString error;
+            if (!call.target().renamePage(i, QString::fromStdString(name), &error)) {
+                throw py::value_error(error.toStdString());
+            }
+        }, py::arg("page"), py::arg("name"))
+        .def("delete_page", [](const DocumentH&, py::handle page) {
+            const int i = pageIndex(page);
+            Call call;
+            QString error;
+            if (!call.target().deletePage(i, &error)) {
+                throw py::value_error(error.toStdString());
+            }
+        }, py::arg("page"), "Delete a page (not the only one).")
+        .def("move_page", [](const DocumentH&, py::handle page, int to) {
+            const int i = pageIndex(page);
+            Call call;
+            QString error;
+            if (!call.target().movePage(i, to, &error)) {
+                throw py::value_error(error.toStdString());
+            }
+        }, py::arg("page"), py::arg("to"), "Move a page to be the to-th (from 0).")
+        .def("import_pages", [](const DocumentH&, const std::string& path) {
+            Call call;
+            QString error;
+            if (!call.target().importPages(QString::fromStdString(path), &error)) {
+                throw py::value_error(error.toStdString());
+            }
+        }, py::arg("path"),
+           "A .setsq file's pages as new pages after the one shown (the first shown). Its parameters join the "
+           "drawing's; those it shares by name are the drawing's.")
         .def("undo", [](const DocumentH&) {
             if (doc().inTransaction()) {
                 throw std::runtime_error("can't undo while a script or transaction is running");

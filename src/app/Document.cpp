@@ -50,6 +50,7 @@ QString errorText(const core::SketchError& e)
 Document::Document(QObject* parent)
     : QObject(parent)
 {
+    m_pages = {StoredPage{tr("Page 1")}};
     m_sketch.ensureOrigin();
     resolve();
 }
@@ -441,6 +442,7 @@ bool Document::dimensionToParameter(core::Id dimension, const QString& name, QSt
     p.value = c.value;
     if (c.driven) {
         p.source = dimension;  // (always what it measures)
+        p.sourcePage = working.pageId();
     }
     else {
         p.expression = c.expression.empty() ? Editor::number(c.value).toStdString() : c.expression;
@@ -500,6 +502,24 @@ bool Document::setParameter(const QString& name, const QString& expression, QStr
     catch (const core::SketchError& e) {
         return fail(errorText(e));
     }
+    // The other pages: they have to work with it too (unless they didn't before).
+    for (int i = 0; i < pageCount(); ++i) {
+        if (i == m_shown) {
+            continue;
+        }
+        core::Sketch before = pageSketch(i);
+        core::Sketch page = before;
+        page.setParameters(working.parameters());
+        try {
+            core::parameters::update(page);
+        }
+        catch (const core::SketchError& e) {
+            return fail(tr("On %1: %2").arg(pageName(i), errorText(e)));
+        }
+        if (!core::solve(page).ok && core::solve(before).ok) {
+            return fail(tr("On %1, the drawing can't be solved like that").arg(pageName(i)));
+        }
+    }
     if (!commitChecked(std::move(working), error, {}, core::parameters::usersOf(m_sketch, n).dimensions)) {
         return false;
     }
@@ -531,41 +551,7 @@ bool Document::renameParameter(const QString& from, const QString& to, QString* 
     // Its name, and everywhere it's used.
     const std::string was = m_sketch.parameters()[static_cast<size_t>(at)].name;
     core::Sketch working = m_sketch;
-    std::vector<core::Parameter> all = working.parameters();
-    for (core::Parameter& p : all) {
-        p.expression = core::parameters::renamed(p.expression, was, b);
-    }
-    all[static_cast<size_t>(at)].name = b;
-    working.setParameters(all);
-    for (core::Id d : core::parameters::usersOf(m_sketch, was).dimensions) {
-        working.setConstraintExpression(d, core::parameters::renamed(working.constraint(d).expression, was, b));
-        auto settings = working.constraint(d).settings;  // (a pattern's or offset's)
-        for (auto& [key, expression] : settings) {
-            expression = core::parameters::renamed(expression, was, b);
-        }
-        working.setConstraintSettings(d, settings);
-    }
-    // Texts and annotations using it ($was): $b (pattern copies of texts too; what they show is the same).
-    for (const auto& [id, t] : m_sketch.texts()) {
-        core::Text changed = working.text(id);
-        changed.text = core::parameters::renamedRefs(t.text, was, b);
-        for (auto& [key, expression] : changed.settings) {  // (its height, ..., worked out)
-            expression = core::parameters::renamed(expression, was, b);
-        }
-        if (changed.text != t.text || changed.settings != t.settings) {
-            working.setText(changed);
-        }
-    }
-    for (const auto& [id, d] : m_sketch.drawnDimensions()) {
-        core::DrawnDimension changed = working.drawnDimension(id);
-        changed.text = core::parameters::renamedRefs(d.text, was, b);
-        for (auto& [key, expression] : changed.settings) {  // (its tolerance, worked out)
-            expression = core::parameters::renamed(expression, was, b);
-        }
-        if (changed.text != d.text || changed.settings != d.settings) {
-            working.setDrawnDimension(changed);
-        }
-    }
+    core::parameters::rename(working, was, b);
     try {
         core::parameters::update(working);
     }
@@ -575,6 +561,8 @@ bool Document::renameParameter(const QString& from, const QString& to, QString* 
     if (!commitChecked(std::move(working), error)) {
         return false;
     }
+    // The other pages: where they use it too (part of the same step: undo puts them back).
+    forOtherPages([&](core::Sketch& page) { core::parameters::rename(page, was, b); });
     record(QStringLiteral("s.rename_parameter(%1, %2)").arg(pyString(QString::fromStdString(was)), pyString(QString::fromStdString(b))));
     return true;
 }
@@ -605,6 +593,11 @@ bool Document::deleteParameter(const QString& name, QString* error)
             uses << Editor::name(m_sketch, t);
         }
         return fail(tr("%1 is used by %2: change those first").arg(QString::fromStdString(was), uses.join(QStringLiteral(", "))));
+    }
+    for (int i = 0; i < pageCount(); ++i) {  // (and on the other pages)
+        if (i != m_shown && !core::parameters::usersOf(*m_pages[static_cast<size_t>(i)].sketch, was).empty()) {
+            return fail(tr("%1 is used on %2: change that first").arg(QString::fromStdString(was), pageName(i)));
+        }
     }
     core::Sketch working = m_sketch;
     std::vector<core::Parameter> all = working.parameters();
@@ -1082,12 +1075,15 @@ void Document::undo()
     if (m_undo.empty() || isDragging() || inTransaction()) {
         return;
     }
-    m_redo.push_back({std::move(m_sketch), m_revision, std::move(m_history)});
+    m_redo.push_back({std::move(m_sketch), m_revision, std::move(m_history), m_pages, m_shown});
     m_sketch = std::move(m_undo.back().sketch);
     m_revision = m_undo.back().revision;
     m_history = std::move(m_undo.back().history);  // the undone commands come off the history
+    m_pages = std::move(m_undo.back().pages);  // (the pages as they were: the one it was on shown)
+    m_shown = m_undo.back().shown;
     m_undo.pop_back();
     resolve();
+    emit pagesChanged();
     emit changed();
     emit undoStateChanged();
     emit fileStateChanged();
@@ -1099,12 +1095,15 @@ void Document::redo()
     if (m_redo.empty() || isDragging() || inTransaction()) {
         return;
     }
-    m_undo.push_back({std::move(m_sketch), m_revision, std::move(m_history)});
+    m_undo.push_back({std::move(m_sketch), m_revision, std::move(m_history), m_pages, m_shown});
     m_sketch = std::move(m_redo.back().sketch);
     m_revision = m_redo.back().revision;
     m_history = std::move(m_redo.back().history);
+    m_pages = std::move(m_redo.back().pages);
+    m_shown = m_redo.back().shown;
     m_redo.pop_back();
     resolve();
+    emit pagesChanged();
     emit changed();
     emit undoStateChanged();
     emit fileStateChanged();
@@ -1116,6 +1115,8 @@ void Document::beginTransaction()
     if (m_transactionDepth++ == 0) {
         m_beforeTransaction = m_sketch;
         m_historyBeforeTransaction = m_history;
+        m_pagesBeforeTransaction = m_pages;
+        m_shownBeforeTransaction = m_shown;
         m_revisionBeforeTransaction = m_revision;
         m_transactionChanged = false;
     }
@@ -1128,10 +1129,16 @@ void Document::endTransaction()
     }
     if (m_transactionChanged) {
         m_revision = m_revisionBeforeTransaction;  // undo returns to the pre-transaction state
-        pushUndo(std::move(m_beforeTransaction), std::move(m_historyBeforeTransaction));  // one step
+        // (one step: the pages as they were before it too)
+        std::swap(m_pages, m_pagesBeforeTransaction);
+        std::swap(m_shown, m_shownBeforeTransaction);
+        pushUndo(std::move(m_beforeTransaction), std::move(m_historyBeforeTransaction));
+        std::swap(m_pages, m_pagesBeforeTransaction);
+        std::swap(m_shown, m_shownBeforeTransaction);
     }
     m_beforeTransaction = {};
     m_historyBeforeTransaction = {};
+    m_pagesBeforeTransaction = {};
     m_transactionChanged = false;
 }
 
@@ -1161,7 +1168,7 @@ void Document::commit(core::Sketch next)
 
 void Document::pushUndo(core::Sketch snapshot, QStringList history)
 {
-    m_undo.push_back({std::move(snapshot), m_revision, std::move(history)});
+    m_undo.push_back({std::move(snapshot), m_revision, std::move(history), m_pages, m_shown});
     if (m_undo.size() > kMaxUndo) {
         m_undo.erase(m_undo.begin());
     }
@@ -1176,6 +1183,8 @@ void Document::reset(core::Sketch sketch)
     m_dragSolver.reset();
     m_sketch = std::move(sketch);
     m_sketch.ensureOrigin();
+    m_pages = {StoredPage{tr("Page 1")}};  // (one page; open() adds the file's others)
+    m_shown = 0;
     m_history.clear();
     m_historyRecorder = core::kRecorderVersion;
     m_undo.clear();
@@ -1185,10 +1194,13 @@ void Document::reset(core::Sketch sketch)
         // A script opened a file / started over: the transaction continues from the new sketch.
         m_beforeTransaction = m_sketch;
         m_historyBeforeTransaction = m_history;
+        m_pagesBeforeTransaction = m_pages;
+        m_shownBeforeTransaction = m_shown;
         m_revisionBeforeTransaction = m_revision;
         m_transactionChanged = false;
     }
     resolve();
+    emit pagesChanged();
     emit changed();
     emit undoStateChanged();
     emit fileStateChanged();
@@ -1207,6 +1219,18 @@ void Document::resolve(const core::Sketch* before)
         core::regions::carryFills(m_sketch, *before);  // a filled shape moved: its fill with it
     }
     core::regions::refreshFills(m_sketch);   // fills keep track of their areas as edits go on
+}
+
+void Document::settle(core::Sketch& sketch)
+{
+    core::feature::syncPatternTexts(sketch);
+    core::solve(sketch);
+    textshapes::refreshPathTexts(sketch);
+    if (textshapes::fitBoxes(sketch)) {
+        core::solve(sketch);
+        textshapes::refreshPathTexts(sketch);
+    }
+    core::regions::refreshFills(sketch);
 }
 
 void Document::record(const QString& python)
@@ -1234,11 +1258,23 @@ void Document::announce(const QString& python)
 bool Document::saveCopy(const QString& path, QString* error) const
 {
     QSaveFile file(path);  // writes to a temp file and renames, so a failed save can't truncate
-    std::vector<std::string> history;
-    for (const QString& entry : m_history) {
-        history.push_back(entry.toStdString());
+    // Every page, each with the shared parameters (as they are now) and its own history.
+    std::vector<core::Sketch> sketches(m_pages.size());
+    std::vector<std::vector<std::string>> histories(m_pages.size());
+    std::vector<core::PageOut> pages;
+    for (size_t i = 0; i < m_pages.size(); ++i) {
+        const bool shown = static_cast<int>(i) == m_shown;
+        if (!shown) {
+            sketches[i] = *m_pages[i].sketch;
+            sketches[i].setParameters(m_sketch.parameters());
+        }
+        for (const QString& entry : shown ? m_history : m_pages[i].history) {
+            histories[i].push_back(entry.toStdString());
+        }
+        pages.push_back({m_pages[i].name.toStdString(), shown ? &m_sketch : &sketches[i], &histories[i],
+                         shown ? m_historyRecorder : m_pages[i].recorder});
     }
-    const std::string json = core::toJson(m_sketch, false, &history, m_historyRecorder);
+    const std::string json = core::toJson(pages, m_shown);
     if (!file.open(QIODevice::WriteOnly) || file.write(json.data(), qint64(json.size())) != qint64(json.size())
         || !file.commit()) {
         if (error) {
@@ -1273,6 +1309,25 @@ bool Document::openRecovered(const QString& copy, const QString& original, QStri
     return true;
 }
 
+namespace
+{
+// The letters' outlines are kept in the file for where the font isn't installed; where it is,
+// they're made afresh.
+void remakeLetters(core::Sketch& sketch)
+{
+    std::vector<core::Text> remade;
+    for (const auto& [id, t] : sketch.texts()) {
+        if (QFontDatabase::hasFamily(QString::fromStdString(t.font))) {
+            remade.push_back(t);
+        }
+    }
+    for (core::Text& t : remade) {
+        textshapes::update(t, &sketch);
+        sketch.setText(t);
+    }
+}
+}  // namespace
+
 bool Document::open(const QString& path, QString* error)
 {
     QFile file(path);
@@ -1282,11 +1337,10 @@ bool Document::open(const QString& path, QString* error)
         }
         return false;
     }
-    core::Sketch loaded;
-    std::vector<std::string> history;
-    int recorder = 0;
+    std::vector<core::PageData> loaded;
+    int shown = 0;
     try {
-        loaded = core::fromJson(file.readAll().toStdString(), &history, &recorder);
+        loaded = core::pagesFromJson(file.readAll().toStdString(), &shown);
     }
     catch (const core::SketchError& e) {
         if (error) {
@@ -1294,25 +1348,38 @@ bool Document::open(const QString& path, QString* error)
         }
         return false;
     }
-    // The letters' outlines are kept in the file for where the font isn't installed; where it is,
-    // they're made afresh.
-    std::vector<core::Text> remade;
-    for (const auto& [id, t] : loaded.texts()) {
-        if (QFontDatabase::hasFamily(QString::fromStdString(t.font))) {
-            remade.push_back(t);
+    for (core::PageData& page : loaded) {
+        remakeLetters(page.sketch);
+    }
+    auto historyOf = [](const std::vector<std::string>& entries) {
+        QStringList out;
+        for (const std::string& entry : entries) {
+            out << QString::fromStdString(entry);
         }
+        return out;
+    };
+    reset(std::move(loaded[static_cast<size_t>(shown)].sketch));
+    m_history = historyOf(loaded[static_cast<size_t>(shown)].history);
+    const int recorder = loaded[static_cast<size_t>(shown)].recorder;
+    m_historyRecorder = m_history.empty() ? core::kRecorderVersion : recorder;  // (the oldest part decides)
+    // The other pages, kept as they are (each settled when it's shown).
+    m_pages.clear();
+    for (size_t i = 0; i < loaded.size(); ++i) {
+        StoredPage p;
+        p.name = loaded[i].name.empty() ? tr("Page %1").arg(i + 1) : QString::fromStdString(loaded[i].name);
+        if (static_cast<int>(i) != shown) {
+            p.sketch = std::make_shared<const core::Sketch>(std::move(loaded[i].sketch));
+            p.history = historyOf(loaded[i].history);
+            p.recorder = p.history.isEmpty() ? core::kRecorderVersion : loaded[i].recorder;
+        }
+        m_pages.push_back(std::move(p));
     }
-    for (core::Text& t : remade) {
-        textshapes::update(t, &loaded);
-        loaded.setText(t);
-    }
-    reset(std::move(loaded));
-    for (const std::string& entry : history) {
-        m_history << QString::fromStdString(entry);
-    }
-    m_historyRecorder = history.empty() ? core::kRecorderVersion : recorder;  // (the oldest part decides)
+    m_shown = shown;
+    emit pagesChanged();
     if (inTransaction()) {
         m_historyBeforeTransaction = m_history;
+        m_pagesBeforeTransaction = m_pages;
+        m_shownBeforeTransaction = m_shown;
     }
     m_filePath = path;
     emit fileStateChanged();
@@ -1515,9 +1582,28 @@ QSize pixelsFor(const QSizeF& mm, double dpi)
 
 bool Document::exportPdf(const QString& path, const core::exporter::SvgOptions& o, QString* error)
 {
-    core::exporter::SvgPieces pieces;
-    QSizeF mm;
-    if (!exportPieces(m_sketch, o, pieces, mm, error)) {
+    // Every page of the drawing, each a page of the PDF (its own size). Empty ones are left out.
+    struct Sheet
+    {
+        core::exporter::SvgPieces pieces;
+        QSizeF mm;
+    };
+    std::vector<Sheet> sheets;
+    QString why;
+    for (int i = 0; i < pageCount(); ++i) {
+        Sheet sheet;
+        QString pageWhy;
+        if (exportPieces(pageSketch(i), o, sheet.pieces, sheet.mm, &pageWhy)) {
+            sheets.push_back(std::move(sheet));
+        }
+        else if (why.isEmpty()) {
+            why = pageCount() > 1 ? tr("%1: %2").arg(pageName(i), pageWhy) : pageWhy;
+        }
+    }
+    if (sheets.empty()) {
+        if (error) {
+            *error = why;
+        }
         return false;
     }
     QSaveFile file(path);
@@ -1532,9 +1618,12 @@ bool Document::exportPdf(const QString& path, const core::exporter::SvgOptions& 
         pdf.setTitle(QFileInfo(path).completeBaseName());
         pdf.setCreator(QStringLiteral("Setsquare"));
         pdf.setResolution(1200);
-        // The page exactly the drawing's size (a landscape one as it is, not turned), no margins.
-        pdf.setPageLayout(QPageLayout(QPageSize(mm, QPageSize::Millimeter, QString(), QPageSize::ExactMatch),
-                                      QPageLayout::Portrait, QMarginsF()));
+        // Each page exactly its drawing's size (a landscape one as it is, not turned), no margins.
+        auto layoutFor = [](const QSizeF& mm) {
+            return QPageLayout(QPageSize(mm, QPageSize::Millimeter, QString(), QPageSize::ExactMatch),
+                               QPageLayout::Portrait, QMarginsF());
+        };
+        pdf.setPageLayout(layoutFor(sheets.front().mm));
         QPainter painter;
         if (!painter.begin(&pdf)) {
             if (error) {
@@ -1542,9 +1631,15 @@ bool Document::exportPdf(const QString& path, const core::exporter::SvgOptions& 
             }
             return false;
         }
-        // True size: millimetres from the resolution (the page itself is whole points, as Qt writes
-        // it, so up to half a point off the drawing's size; the drawing isn't stretched to it).
-        paintPieces(painter, pieces, mm, pdf.resolution() / 25.4);
+        for (size_t i = 0; i < sheets.size(); ++i) {
+            if (i > 0) {
+                pdf.setPageLayout(layoutFor(sheets[i].mm));
+                pdf.newPage();
+            }
+            // True size: millimetres from the resolution (the page itself is whole points, as Qt
+            // writes it, so up to half a point off the drawing's size; the drawing isn't stretched).
+            paintPieces(painter, sheets[i].pieces, sheets[i].mm, pdf.resolution() / 25.4);
+        }
         painter.end();
     }
     if (!file.commit()) {
@@ -1658,4 +1753,368 @@ void Document::newSketch()
     m_filePath.clear();
     emit fileStateChanged();
     announce(QStringLiteral("doc.new()"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------------------------
+
+QString Document::pageName(int index) const
+{
+    return index >= 0 && index < pageCount() ? m_pages[static_cast<size_t>(index)].name : QString();
+}
+
+core::Id Document::newPageId() const
+{
+    core::Id top = m_sketch.pageId();
+    for (const StoredPage& p : m_pages) {
+        if (p.sketch) {
+            top = std::max(top, p.sketch->pageId());
+        }
+    }
+    return top + 1;
+}
+
+void Document::stashShown()
+{
+    StoredPage& p = m_pages[static_cast<size_t>(m_shown)];
+    p.sketch = std::make_shared<const core::Sketch>(std::move(m_sketch));
+    p.history = std::exchange(m_history, {});
+    p.recorder = m_historyRecorder;
+    m_sketch = {};
+}
+
+void Document::bringOut(int index, std::vector<core::Parameter> shared, QString* error)
+{
+    StoredPage& p = m_pages[static_cast<size_t>(index)];
+    m_sketch = *p.sketch;
+    p.sketch.reset();
+    m_history = std::exchange(p.history, {});
+    m_historyRecorder = p.recorder;
+    m_shown = index;
+    // The shared parameters, as they are now, worked out here.
+    m_sketch.setParameters(std::move(shared));
+    try {
+        core::parameters::update(m_sketch);
+    }
+    catch (const core::SketchError& e) {
+        if (error) {
+            *error = tr("On %1 the parameters don't work out: %2").arg(p.name, errorText(e));
+        }
+    }
+    resolve();
+}
+
+void Document::pageEdit(const std::function<void()>& change)
+{
+    if (inTransaction()) {
+        change();
+        m_transactionChanged = true;
+    }
+    else {
+        pushUndo(m_sketch, m_history);  // (with the pages as they are: change them after)
+        change();
+    }
+    emit pagesChanged();
+    emit changed();
+}
+
+void Document::forOtherPages(const std::function<void(core::Sketch&)>& change)
+{
+    for (size_t i = 0; i < m_pages.size(); ++i) {
+        if (static_cast<int>(i) == m_shown || !m_pages[i].sketch) {
+            continue;
+        }
+        core::Sketch s = *m_pages[i].sketch;
+        change(s);
+        m_pages[i].sketch = std::make_shared<const core::Sketch>(std::move(s));
+    }
+}
+
+core::Sketch Document::pageSketch(int index) const
+{
+    if (index == m_shown || index < 0 || index >= pageCount()) {
+        return m_sketch;
+    }
+    core::Sketch s = *m_pages[static_cast<size_t>(index)].sketch;
+    s.setParameters(m_sketch.parameters());
+    try {
+        core::parameters::update(s);
+    }
+    catch (const core::SketchError&) {
+        // (as it was left)
+    }
+    settle(s);
+    return s;
+}
+
+bool Document::showPage(int index, QString* error)
+{
+    if (index < 0 || index >= pageCount()) {
+        if (error) {
+            *error = tr("There's no page %1").arg(index + 1);
+        }
+        return false;
+    }
+    if (index == m_shown) {
+        return true;
+    }
+    if (isDragging()) {
+        if (error) {
+            *error = tr("Finish the drag first");
+        }
+        return false;
+    }
+    std::vector<core::Parameter> shared = m_sketch.parameters();
+    stashShown();
+    bringOut(index, std::move(shared), error);
+    emit pagesChanged();
+    emit changed();
+    announce(QStringLiteral("doc.show_page(%1)").arg(pyString(pageName(index))));
+    return true;
+}
+
+namespace
+{
+bool samePageName(const QString& a, const QString& b)
+{
+    return a.compare(b, Qt::CaseInsensitive) == 0;
+}
+}  // namespace
+
+int Document::addPage(const QString& name, QString* error)
+{
+    QString n = name.trimmed();
+    if (n.isEmpty()) {
+        for (int k = pageCount() + 1;; ++k) {
+            n = tr("Page %1").arg(k);
+            if (std::ranges::none_of(m_pages, [&](const StoredPage& p) { return samePageName(p.name, n); })) {
+                break;
+            }
+        }
+    }
+    else if (std::ranges::any_of(m_pages, [&](const StoredPage& p) { return samePageName(p.name, n); })) {
+        if (error) {
+            *error = tr("There's already a page called %1").arg(n);
+        }
+        return -1;
+    }
+    if (isDragging()) {
+        return -1;
+    }
+    const int at = m_shown + 1;
+    pageEdit([&] {
+        core::Sketch fresh;
+        fresh.ensureOrigin();
+        fresh.setPageId(newPageId());
+        std::vector<core::Parameter> shared = m_sketch.parameters();
+        stashShown();
+        m_pages.insert(m_pages.begin() + at, StoredPage{n, std::make_shared<const core::Sketch>(std::move(fresh))});
+        bringOut(at, std::move(shared), nullptr);
+    });
+    announce(QStringLiteral("doc.add_page(%1)").arg(pyString(n)));
+    return at;
+}
+
+int Document::duplicatePage(int index, QString* error)
+{
+    if (index < 0 || index >= pageCount() || isDragging()) {
+        if (error) {
+            *error = tr("There's no page %1").arg(index + 1);
+        }
+        return -1;
+    }
+    QString n;
+    for (int k = 1;; ++k) {
+        n = k == 1 ? tr("%1 copy").arg(pageName(index)) : tr("%1 copy %2").arg(pageName(index)).arg(k);
+        if (std::ranges::none_of(m_pages, [&](const StoredPage& p) { return samePageName(p.name, n); })) {
+            break;
+        }
+    }
+    const int at = index + 1;
+    pageEdit([&] {
+        core::Sketch copy = index == m_shown ? m_sketch : *m_pages[static_cast<size_t>(index)].sketch;
+        copy.setPageId(newPageId());  // (its driven parameters stay the original's: measured there)
+        std::vector<core::Parameter> shared = m_sketch.parameters();
+        const QStringList history = index == m_shown ? m_history : m_pages[static_cast<size_t>(index)].history;
+        stashShown();
+        m_pages.insert(m_pages.begin() + at, StoredPage{n, std::make_shared<const core::Sketch>(std::move(copy)), history});
+        bringOut(at, std::move(shared), nullptr);
+    });
+    announce(QStringLiteral("doc.duplicate_page(%1)").arg(pyString(pageName(index))));
+    return at;
+}
+
+bool Document::renamePage(int index, const QString& name, QString* error)
+{
+    const QString n = name.trimmed();
+    auto fail = [&](const QString& why) {
+        if (error) {
+            *error = why;
+        }
+        return false;
+    };
+    if (index < 0 || index >= pageCount()) {
+        return fail(tr("There's no page %1").arg(index + 1));
+    }
+    if (n.isEmpty()) {
+        return fail(tr("A page needs a name"));
+    }
+    if (n == m_pages[static_cast<size_t>(index)].name) {
+        return true;
+    }
+    for (int i = 0; i < pageCount(); ++i) {
+        if (i != index && samePageName(m_pages[static_cast<size_t>(i)].name, n)) {
+            return fail(tr("There's already a page called %1").arg(n));
+        }
+    }
+    const QString was = m_pages[static_cast<size_t>(index)].name;
+    pageEdit([&] { m_pages[static_cast<size_t>(index)].name = n; });
+    announce(QStringLiteral("doc.rename_page(%1, %2)").arg(pyString(was), pyString(n)));
+    return true;
+}
+
+bool Document::deletePage(int index, QString* error)
+{
+    auto fail = [&](const QString& why) {
+        if (error) {
+            *error = why;
+        }
+        return false;
+    };
+    if (index < 0 || index >= pageCount()) {
+        return fail(tr("There's no page %1").arg(index + 1));
+    }
+    if (pageCount() == 1) {
+        return fail(tr("A drawing has at least one page"));
+    }
+    if (isDragging()) {
+        return fail(tr("Finish the drag first"));
+    }
+    const QString was = pageName(index);
+    pageEdit([&] {
+        const core::Id gone = index == m_shown ? m_sketch.pageId() : m_pages[static_cast<size_t>(index)].sketch->pageId();
+        if (index == m_shown) {
+            // (another shown first: the one before it, or after)
+            std::vector<core::Parameter> shared = m_sketch.parameters();
+            stashShown();
+            bringOut(index > 0 ? index - 1 : index + 1, std::move(shared), nullptr);
+        }
+        m_pages.erase(m_pages.begin() + index);
+        if (m_shown > index) {
+            --m_shown;
+        }
+        // Parameters measured on it: plain values from now on (what they last measured).
+        std::vector<core::Parameter> shared = m_sketch.parameters();
+        for (core::Parameter& p : shared) {
+            if (p.source != core::kNoId && p.sourcePage == gone) {
+                p.source = core::kNoId;
+                p.expression = QString::number(p.value, 'g', 12).toStdString();
+            }
+        }
+        m_sketch.setParameters(std::move(shared));
+    });
+    announce(QStringLiteral("doc.delete_page(%1)").arg(pyString(was)));
+    return true;
+}
+
+bool Document::movePage(int from, int to, QString* error)
+{
+    if (from < 0 || from >= pageCount() || to < 0 || to >= pageCount()) {
+        if (error) {
+            *error = tr("There's no such page");
+        }
+        return false;
+    }
+    if (from == to) {
+        return true;
+    }
+    const QString name = pageName(from);
+    pageEdit([&] {
+        const QString shownName = pageName(m_shown);
+        StoredPage p = std::move(m_pages[static_cast<size_t>(from)]);
+        m_pages.erase(m_pages.begin() + from);
+        m_pages.insert(m_pages.begin() + to, std::move(p));
+        for (int i = 0; i < pageCount(); ++i) {
+            if (m_pages[static_cast<size_t>(i)].name == shownName) {
+                m_shown = i;  // (the one shown, wherever it is now)
+            }
+        }
+    });
+    announce(QStringLiteral("doc.move_page(%1, %2)").arg(pyString(name)).arg(to));
+    return true;
+}
+
+bool Document::importPages(const QString& path, QString* error)
+{
+    auto fail = [&](const QString& why) {
+        if (error) {
+            *error = why;
+        }
+        return false;
+    };
+    if (isDragging()) {
+        return fail(tr("Finish the drag first"));
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return fail(tr("Couldn't open %1: %2").arg(path, file.errorString()));
+    }
+    std::vector<core::PageData> loaded;
+    try {
+        loaded = core::pagesFromJson(file.readAll().toStdString());
+    }
+    catch (const core::SketchError& e) {
+        return fail(tr("Couldn't read %1: %2").arg(path, errorText(e)));
+    }
+    // Pages of their own here: new ids (and the parameters measured on them, measured there still).
+    std::map<core::Id, core::Id> ids;
+    core::Id next = newPageId();
+    for (core::PageData& page : loaded) {
+        ids[page.sketch.pageId()] = next;
+        page.sketch.setPageId(next++);
+        remakeLetters(page.sketch);
+    }
+    std::vector<core::Parameter> theirs = loaded.front().sketch.parameters();
+    for (core::Parameter& p : theirs) {
+        if (p.source != core::kNoId) {
+            if (const auto it = ids.find(p.sourcePage); it != ids.end()) {
+                p.sourcePage = it->second;
+            }
+        }
+    }
+    // Theirs join the drawing's; those it shares by name are the drawing's.
+    std::vector<core::Parameter> shared = m_sketch.parameters();
+    for (const core::Parameter& p : theirs) {
+        if (core::parameters::find(m_sketch, p.name) < 0) {
+            shared.push_back(p);
+        }
+    }
+    const QString base = QFileInfo(path).completeBaseName();
+    std::vector<StoredPage> pages;
+    for (size_t i = 0; i < loaded.size(); ++i) {
+        QString n = loaded.size() == 1 ? base
+                                       : QStringLiteral("%1 - %2").arg(base, loaded[i].name.empty() ? tr("Page %1").arg(i + 1)
+                                                                                           : QString::fromStdString(loaded[i].name));
+        const QString wanted = n;
+        for (int k = 2; std::ranges::any_of(m_pages, [&](const StoredPage& p) { return samePageName(p.name, n); })
+                        || std::ranges::any_of(pages, [&](const StoredPage& p) { return samePageName(p.name, n); });
+             ++k) {
+            n = QStringLiteral("%1 (%2)").arg(wanted).arg(k);
+        }
+        QStringList history;
+        for (const std::string& entry : loaded[i].history) {
+            history << QString::fromStdString(entry);
+        }
+        pages.push_back({n, std::make_shared<const core::Sketch>(std::move(loaded[i].sketch)), history,
+                         history.isEmpty() ? core::kRecorderVersion : loaded[i].recorder});
+    }
+    const int at = m_shown + 1;
+    pageEdit([&] {
+        stashShown();
+        m_pages.insert(m_pages.begin() + at, pages.begin(), pages.end());
+        bringOut(at, std::move(shared), error);
+    });
+    announce(QStringLiteral("doc.import_pages(%1)").arg(pyString(path)));
+    return true;
 }

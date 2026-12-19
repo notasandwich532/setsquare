@@ -35,4 +35,25 @@ std::string toJson(const Sketch& sketch, bool compact = false, const std::vector
 // ecorder: set to the version its history was recorded by (0: before versions were saved).
 Sketch fromJson(const std::string& text, std::vector<std::string>* history = nullptr, int* recorder = nullptr);
 
+// Files of several pages (each a drawing of its own: see Document). The first page is the file's
+// own drawing, as a single page file is (so an older version opens it, as that page); the rest
+// follow it ("more_pages": [{"name": ..., "sketch": {...}}]), with which one was shown.
+struct PageOut
+{
+    std::string name;
+    const Sketch* sketch = nullptr;
+    const std::vector<std::string>* history = nullptr;
+    int recorder = kRecorderVersion;
+};
+std::string toJson(const std::vector<PageOut>& pages, int shown, bool compact = false);
+struct PageData
+{
+    std::string name;  // (empty: a file saved before pages, or one page never named)
+    Sketch sketch;
+    std::vector<std::string> history;
+    int recorder = 0;
+};
+// Any .setsq: a file of one page gives one. Throws SketchError, as fromJson.
+std::vector<PageData> pagesFromJson(const std::string& text, int* shown = nullptr);
+
 }  // namespace core
