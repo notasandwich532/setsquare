@@ -86,6 +86,8 @@ public:
     // and the dimension then uses the parameter. Driven: a driven parameter, always what the
     // dimension measures. Recorded as d12.to_parameter("name").
     bool dimensionToParameter(core::Id dimension, const QString& name, QString* error = nullptr);
+    // (While dragging: what follows driven parameters, as it goes. See dragTo.)
+    void followDriven(const std::function<bool()>& dragAgain);
 
     // The drawing's parameters. Each change works out again everything that uses them and
     // re-solves; false (with why, nothing changed) if that can't be done. Recorded as

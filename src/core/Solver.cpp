@@ -340,6 +340,16 @@ struct Solver::Impl
     // With one block, address order is creation order, the same on every run; a std::deque's
     // blocks can land in any order and made results vary between runs.
     std::vector<double> store;
+    // Dimensions' values as the system holds them (by constraint), each with how a value becomes
+    // what's stored: so one can be changed in place (setValue), mid-drag.
+    std::map<Id, std::pair<double*, std::function<double(double)>>> valueSlots;
+    double* slot(Id id, double value, std::function<double(double)> stored)
+    {
+        double* p = alloc(stored(value));
+        valueSlots[id] = {p, std::move(stored)};
+        return p;
+    }
+
     double* alloc(double v)
     {
         if (store.size() == store.capacity()) {
@@ -1361,6 +1371,7 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
     }
     const int tag = static_cast<int>(c.id);
     const auto& r = c.refs;
+    const std::function<double(double)> same = [](double v) { return v; };
     auto kind = [&](size_t i) { return sketch.entity(r[i]).kind(); };
     auto pt = [&](Id id) -> GCS::Point& { return points.at(id); };
     auto ln = [&](Id id) -> GCS::Line& { return lines.at(id); };
@@ -1506,18 +1517,18 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
         case ConstraintType::Distance:
             if (r.size() == 1) {
                 GCS::Line& l = ln(r[0]);
-                sys.addConstraintP2PDistance(l.p1, l.p2, alloc(c.value), tag);
+                sys.addConstraintP2PDistance(l.p1, l.p2, slot(c.id, c.value, same), tag);
             }
             else if (kind(1) == EntityKind::Point) {
-                sys.addConstraintP2PDistance(pt(r[0]), pt(r[1]), alloc(c.value), tag);
+                sys.addConstraintP2PDistance(pt(r[0]), pt(r[1]), slot(c.id, c.value, same), tag);
             }
             else if (kind(0) != EntityKind::Point && kind(1) != EntityKind::Line) {
                 // Two circles/arcs: the first's radius is the second's and the gap.
-                sys.addConstraintDifference(radiusOf(r[1]), radiusOf(r[0]), alloc(c.value), tag);
+                sys.addConstraintDifference(radiusOf(r[1]), radiusOf(r[0]), slot(c.id, c.value, same), tag);
             }
             else {
                 GCS::Line& l = ln(r[1]);
-                sys.addConstraintP2LDistance(pt(r[0]), l, alloc(c.value), isLeftOf(pt(r[0]), l), tag);
+                sys.addConstraintP2LDistance(pt(r[0]), l, slot(c.id, c.value, same), isLeftOf(pt(r[0]), l), tag);
             }
             break;
 
@@ -1536,34 +1547,34 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
             double* pa = horizontal ? a.x : a.y;
             double* pb = horizontal ? b.x : b.y;
             // The value is unsigned; keep whichever side the second point is currently on.
-            const double signedValue = (*pb - *pa) >= 0.0 ? c.value : -c.value;
-            sys.addConstraintDifference(pa, pb, alloc(signedValue), tag);
+            const double sign = (*pb - *pa) >= 0.0 ? 1.0 : -1.0;
+            sys.addConstraintDifference(pa, pb, slot(c.id, c.value, [sign](double v) { return sign * v; }), tag);
             break;
         }
 
         case ConstraintType::Radius:
             if (sketch.isElliptic(r[0])) {  // the major semi-axis
                 const std::array<Id, 3> ax = sketch.ellipseAxes(r[0]);
-                sys.addConstraintP2PDistance(pt(ax[0]), pt(ax[1]), alloc(c.value), tag);
+                sys.addConstraintP2PDistance(pt(ax[0]), pt(ax[1]), slot(c.id, c.value, same), tag);
             }
             else if (kind(0) == EntityKind::Circle) {
-                sys.addConstraintCircleRadius(circles.at(r[0]), alloc(c.value), tag);
+                sys.addConstraintCircleRadius(circles.at(r[0]), slot(c.id, c.value, same), tag);
             }
             else {
-                sys.addConstraintArcRadius(arcs.at(r[0]), alloc(c.value), tag);
+                sys.addConstraintArcRadius(arcs.at(r[0]), slot(c.id, c.value, same), tag);
             }
             break;
 
         case ConstraintType::Diameter:
             if (sketch.isElliptic(r[0])) {  // the major axis
                 const std::array<Id, 3> ax = sketch.ellipseAxes(r[0]);
-                sys.addConstraintP2PDistance(pt(ax[0]), pt(ax[1]), alloc(c.value / 2), tag);
+                sys.addConstraintP2PDistance(pt(ax[0]), pt(ax[1]), slot(c.id, c.value, [](double v) { return v / 2; }), tag);
             }
             else if (kind(0) == EntityKind::Circle) {
-                sys.addConstraintCircleDiameter(circles.at(r[0]), alloc(c.value), tag);
+                sys.addConstraintCircleDiameter(circles.at(r[0]), slot(c.id, c.value, same), tag);
             }
             else {
-                sys.addConstraintArcDiameter(arcs.at(r[0]), alloc(c.value), tag);
+                sys.addConstraintArcDiameter(arcs.at(r[0]), slot(c.id, c.value, same), tag);
             }
             break;
 
@@ -1575,9 +1586,10 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
             GCS::Line& l2 = ln(r[1]);
             const double rayOffset = ((c.flip & 2) ? kPi : 0.0) - ((c.flip & 1) ? kPi : 0.0);
             const double current = wrapPi(lineAngle(l2) - lineAngle(l1) + rayOffset);
-            const double rad = c.value * kPi / 180.0;
-            const double betweenRays = current >= 0.0 ? rad : -rad;
-            sys.addConstraintL2LAngle(l1, l2, alloc(wrapPi(betweenRays - rayOffset)), tag);
+            const double sign = current >= 0.0 ? 1.0 : -1.0;
+            sys.addConstraintL2LAngle(l1, l2, slot(c.id, c.value, [sign, rayOffset](double v) {
+                                          return wrapPi(sign * v * kPi / 180.0 - rayOffset);
+                                      }), tag);
             break;
         }
 
@@ -2427,6 +2439,20 @@ bool Solver::dragMap(const std::function<Vec2(Vec2)>& to)
     }
     d->sys.undoSolution();
     return false;
+}
+
+bool Solver::setValue(Id constraint, double value)
+{
+    const auto it = d->valueSlots.find(constraint);
+    if (it == d->valueSlots.end()) {
+        return false;
+    }
+    const double stored = it->second.second(value);
+    if (*it->second.first == stored) {
+        return false;
+    }
+    *it->second.first = stored;
+    return true;
 }
 
 bool Solver::dragLocked() const

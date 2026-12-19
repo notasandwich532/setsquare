@@ -914,7 +914,7 @@ void Document::dragTo(double dx, double dy)
     }
     if (m_dragSolver->dragTo(dx, dy)) {
         m_dragSolver->writeBack(m_sketch);
-        core::parameters::measure(m_sketch);  // (driven dimensions and parameters, as it goes; what uses them: at the end)
+        followDriven([&] { return m_dragSolver->dragTo(dx, dy); });
         core::regions::carryFills(m_sketch, m_beforeDrag);  // (a filled shape: its fill along, as it goes)
         followProjections();
         textshapes::refreshPathTexts(m_sketch);
@@ -950,7 +950,7 @@ void Document::dragMove(double dx, double dy, double angle, core::Vec2 about)
     const core::Affine t = Editor::moveMap(dx, dy, angle, about);
     if (m_dragSolver->dragMap([&](core::Vec2 p) { return t.apply(p); })) {
         m_dragSolver->writeBack(m_sketch);
-        core::parameters::measure(m_sketch);
+        followDriven([&] { return m_dragSolver->dragMap([&](core::Vec2 p) { return t.apply(p); }); });
         for (const auto& [id, was] : m_dragTexts) {
             if (m_sketch.hasText(id)) {
                 core::Text onPoint = m_sketch.text(id);
@@ -968,6 +968,31 @@ void Document::dragMove(double dx, double dy, double angle, core::Vec2 about)
         m_dragAngle = angle;
         m_dragAbout = about;
         emit changed();
+    }
+}
+
+void Document::followDriven(const std::function<bool()>& dragAgain)
+{
+    // Driven dimensions and parameters measured as the drag goes; what uses a driven parameter that
+    // changed worked out, its dimensions' new values put to the drag's solver, and dragged again,
+    // until it settles (a few passes, as core::solve does). (Patterns and offsets: at the end.)
+    for (int pass = 0; pass < 8 && core::parameters::measure(m_sketch); ++pass) {
+        try {
+            core::parameters::update(m_sketch, false);
+        }
+        catch (const core::SketchError&) {
+            return;
+        }
+        bool changed = false;
+        for (const auto& [id, c] : m_sketch.constraints()) {
+            if (!c.expression.empty() && !c.driven) {
+                changed = m_dragSolver->setValue(id, c.value) || changed;
+            }
+        }
+        if (!changed || !dragAgain()) {
+            return;
+        }
+        m_dragSolver->writeBack(m_sketch);
     }
 }
 

@@ -844,4 +844,29 @@ TEST_CASE("Driven parameters follow a drag, used or not", "[constraints][driven]
     f.doc.endDrag();
     CHECK(f.sketch().parameters().front().value == Approx(f.length(l)));  // and after
     CHECK(f.sketch().constraint(r).value == Approx(f.length(l)));
+
+    // Something it drives follows as the drag goes: a line half as long, an angle.
+    const Id m = f.line(0, 20, 10, 20);
+    const Id n = f.line(0, 40, 10, 40);
+    Id e = kNoId, a = kNoId;
+    f.doc.modify("more", [&](Sketch& s) {
+        s.entity(s.line(m).p1).fixed = true;
+        s.addConstraint(CT::Horizontal, {m});
+        e = s.addConstraint(CT::Distance, {m}, 10.0);
+        s.entity(s.line(n).p1).fixed = true;
+        s.addConstraint(CT::Distance, {n}, 10.0);
+        a = s.addConstraint(CT::Angle, {m, n}, 30.0);
+    });
+    REQUIRE(f.doc.setDimensionExpression(e, "reach / 2", &error));
+    REQUIRE(f.doc.setDimensionExpression(a, "reach", &error));
+    f.doc.beginDrag({end});
+    f.doc.dragTo(5.0, 0.0);
+    const double reach = f.length(l);
+    CHECK(f.length(m) == Approx(reach / 2).margin(1e-6));
+    const double turned = std::abs(core::measure(f.sketch(), CT::Angle, {m, n}, f.sketch().constraint(a).flip));
+    CHECK(turned == Approx(reach).margin(1e-6));
+    f.doc.dragTo(-8.0, 0.0);
+    CHECK(f.length(m) == Approx(f.length(l) / 2).margin(1e-6));
+    f.doc.endDrag();
+    CHECK(f.length(m) == Approx(f.length(l) / 2).margin(1e-6));
 }

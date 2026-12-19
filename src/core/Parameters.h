@@ -27,7 +27,8 @@ int find(const Sketch& sketch, const std::string& name);
 // likewise, and the dimension then uses it (by name). Throws SketchError saying what's wrong: a name it doesn't
 // know, parameters that use each other in a loop, or an expression that doesn't come out (or
 // comes out as a value the dimension can't have).
-void update(Sketch& sketch);
+// Without `features`: parameters and dimensions only (a drag going on: no pattern remade).
+void update(Sketch& sketch, bool features = true);
 
 // Driven dimensions' values measured from the geometry as it is, and driven parameters' with them.
 // True if a driven parameter that something uses changed: then update and solve again (core::solve

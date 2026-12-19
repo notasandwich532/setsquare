@@ -56,6 +56,9 @@ public:
     // singular arrangement, e.g. a point on an ellipse as far from its centre as the major
     // radius, which can only be at the tip), which the diagnosis can't see.
     bool dragLocked() const;
+    // A dimension's value changed in place (a drag going on: what follows a driven parameter).
+    // False if it isn't in this system (or is already that).
+    bool setValue(Id constraint, double value);
 
 private:
     struct Impl;

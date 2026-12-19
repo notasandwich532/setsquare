@@ -78,7 +78,7 @@ int find(const Sketch& sketch, const std::string& name)
     return -1;
 }
 
-void update(Sketch& sketch)
+void update(Sketch& sketch, bool features)
 {
     std::vector<Parameter> all = sketch.parameters();
     // Driven parameters whose dimension is gone, or drives now: ordinary ones, holding its value; a
@@ -164,13 +164,16 @@ void update(Sketch& sketch)
     }
 
     // Patterns' and offsets' settings. (A pattern given a new count is made again, with a new id.)
-    std::vector<Id> features;
+    if (!features) {
+        return;
+    }
+    std::vector<Id> withSettings;
     for (const auto& [id, c] : sketch.constraints()) {
         if (!c.settings.empty()) {
-            features.push_back(id);
+            withSettings.push_back(id);
         }
     }
-    for (Id id : features) {
+    for (Id id : withSettings) {
         const Constraint c = sketch.constraint(id);
         const std::string what = c.type == ConstraintType::Offset ? "offset" : "pattern";
         auto value = [&](const char* key, double& field) {
