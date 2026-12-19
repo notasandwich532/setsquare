@@ -398,3 +398,36 @@ TEST_CASE("Text tool: along a path", "[text][tool]")
     CHECK(t.align == TextAlign::Center);
     CHECK(f.recorded.last().contains(QStringLiteral("path=a%1").arg(arc)));
 }
+
+TEST_CASE("Text using parameters ($name) is reshaped as they change; \\$ is a $", "[text][parameters]")
+{
+    Document doc;
+    REQUIRE(doc.setParameter("part", "\"I\""));
+    Id id = kNoId;
+    doc.edit("text", [&](Editor& ed) {
+        Sketch& s = const_cast<Sketch&>(ed.sketch());
+        Text t = sample("$part");
+        t.anchor = s.addPoint(0, 0);
+        id = ed.text(t);
+    });
+    auto width = [&] {
+        double x0 = 1e9, x1 = -1e9;
+        for (const auto& c : doc.sketch().text(id).shape) {
+            for (const Point& p : c) {
+                x0 = std::min(x0, p.x);
+                x1 = std::max(x1, p.x);
+            }
+        }
+        return x1 - x0;
+    };
+    const double narrow = width();
+    CHECK(doc.sketch().text(id).runs.front().text == "I");
+    REQUIRE(doc.setParameter("part", "\"WWWW\""));
+    CHECK(width() > 3 * narrow);
+    CHECK(doc.sketch().text(id).runs.front().text == "WWWW");
+    doc.undo();
+    CHECK(doc.sketch().text(id).runs.front().text == "I");
+    // Saved as typed; shown worked out again when loaded.
+    const Sketch loaded = fromJson(toJson(doc.sketch()));
+    CHECK(loaded.text(id).text == "$part");
+}

@@ -294,6 +294,10 @@ struct Parameter
     // A driven parameter: measured by this dimension (a driven one), its value always that
     // dimension's; `expression` is then unused. kNoId: worked out from `expression`.
     Id source = kNoId;
+    // A text parameter: its expression in double quotes ("Flange $rev"), for texts and annotations
+    // to use as $name; `text` is what it comes to (see core/Parameters.h), `value` unused.
+    std::string text;
+    bool isText() const { return expression.size() >= 1 && expression.front() == '"'; }
 };
 
 // A colour filling a closed area of the drawing, as a paint bucket would. The area isn't stored:

@@ -1482,6 +1482,9 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             const core::annotation::Graphics g = core::annotation::graphics(sketch(), annotationOf(a.id));
             return py::make_tuple(g.label.x, g.label.y);
         }, "Where its label is.")
+        .def_property_readonly("shown", [annotationOf](const AnnotationH& a) {
+            return core::annotation::label(sketch(), annotationOf(a.id));
+        }, "What it says: its value in place of <>, and the parameters it uses ($name) in it.")
         .def_property_readonly("text", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).text; },
                                "Its text, <> standing for the value.")
         .def_property_readonly("decimals", [annotationOf](const AnnotationH& a) -> py::object {
@@ -1516,6 +1519,9 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
     };
     py::class_<TextH, Item>(m, "Text", "Text in the drawing (see Sketch.text); change it with Sketch.edit_text.")
         .def_property_readonly("text", [textOf](const TextH& t) { return textOf(t.id).text; })
+        .def_property_readonly("shown", [textOf](const TextH& t) {
+            return core::parameters::substitute(sketch(), textOf(t.id).text);
+        }, "What it says, with the parameters it uses ($name) in it.")
         .def_property_readonly("font", [textOf](const TextH& t) { return textOf(t.id).font; })
         .def_property_readonly("height", [textOf](const TextH& t) { return textOf(t.id).height; },
                                "Capital letter height, mm.")
@@ -1993,10 +1999,11 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             call.target().endDrag();
         }, py::arg("curve"), py::arg("grab"), py::arg("dx"), py::arg("dy"), "Drag a circle/arc rim from a grab point.")
         // parameters
-        .def("parameter", [](const SketchH&, const std::string& name, py::object expression) -> double {
-            if (!expression.is_none()) {
-                const std::string text = py::isinstance<py::str>(expression) ? expression.cast<std::string>()
-                                                                            : py::str(expression).cast<std::string>();
+        .def("parameter", [](const SketchH&, const std::string& name, py::object expression, py::object textValue) -> py::object {
+            if (!expression.is_none() || !textValue.is_none()) {
+                const std::string text = !textValue.is_none() ? "\"" + textValue.cast<std::string>() + "\""
+                    : py::isinstance<py::str>(expression)    ? expression.cast<std::string>()
+                                                             : py::str(expression).cast<std::string>();
                 Call call;
                 QString error;
                 if (!call.target().setParameter(QString::fromStdString(name), QString::fromStdString(text), &error)) {
@@ -2007,11 +2014,14 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             if (at < 0) {
                 throw py::key_error("no parameter called " + name);
             }
-            return sketch().parameters()[static_cast<size_t>(at)].value;
-        }, py::arg("name"), py::arg("expression") = py::none(),
+            const core::Parameter& p = sketch().parameters()[static_cast<size_t>(at)];
+            return p.isText() ? py::cast(p.text) : py::cast(p.value);
+        }, py::arg("name"), py::arg("expression") = py::none(), py::kw_only(), py::arg("text") = py::none(),
            "A named value for dimensions to use: s.parameter(\"width\", 120), s.parameter(\"hole\", \"width / 10\") "
            "(parameters may use each other). Changing one re-works out every dimension using it (d.value = "
-           "\"width / 2\") and re-solves. Returns its value; with no expression, just reads it.")
+           "\"width / 2\") and re-solves. A text parameter: s.parameter(\"part\", text=\"Flange $rev\") (or the "
+           "expression in double quotes, ' \"Flange\" '), for texts and annotations to show as $part (\\$: a $). "
+           "Returns its value (a text parameter's text); with no expression, just reads it.")
         .def("rename_parameter", [](const SketchH&, const std::string& from, const std::string& to) {
             Call call;
             QString error;
@@ -2030,7 +2040,8 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             py::list out;
             const py::object item = py::module_::import("types").attr("SimpleNamespace");
             for (const core::Parameter& p : sketch().parameters()) {
-                out.append(item(py::arg("name") = p.name, py::arg("expression") = p.expression, py::arg("value") = p.value));
+                out.append(item(py::arg("name") = p.name, py::arg("expression") = p.expression,
+                                py::arg("value") = p.isText() ? py::cast(p.text) : py::cast(p.value)));
             }
             return out;
         }, "The drawing's parameters, in order: each with .name, .expression and .value.")

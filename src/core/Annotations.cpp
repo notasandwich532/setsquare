@@ -2,6 +2,7 @@
 
 #include "Curves.h"
 #include "Dimensions.h"
+#include "Parameters.h"
 
 #include <algorithm>
 #include <cmath>
@@ -465,10 +466,10 @@ std::string label(const Sketch& s, const DrawnDimension& d)
         replaceAll("<x>", x);
         replaceAll("<y>", y);
         replaceAll("<>", "X" + x + "  Y" + y);
-        return out;
+        return parameters::substitute(s, out);
     }
     replaceAll("<>", d.kind == DrawnDimensionKind::Leader ? std::string() : number(s, d));
-    return out;
+    return parameters::substitute(s, out);  // ($name: the parameter's value)
 }
 
 std::string defaultText(DrawnDimensionKind kind)

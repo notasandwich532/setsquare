@@ -39,7 +39,9 @@ ParametersPanel::ParametersPanel(Document& doc, QWidget* parent)
                              | QAbstractItemView::AnyKeyPressed);
     m_table->setToolTip(tr("Named values for dimensions to use: type a name into a dimension (\"width / 2\") and it "
                            "follows the parameter. Parameters can use each other. Right-click a dimension to save "
-                           "it as one; a driven dimension's is what it measures."));
+                           "it as one; a driven dimension's is what it measures.\nText in double quotes (\"Flange A\") "
+                           "makes a text parameter. Texts and annotations show any parameter as $name (or ${name}); "
+                           "\\$ is a $."));
 
     auto* add = new QPushButton(tr("Add"), this);
     add->setObjectName(QStringLiteral("addParameter"));
@@ -78,7 +80,8 @@ void ParametersPanel::rebuild()
         const std::string expression = p.source == core::kNoId
             ? p.expression
             : tr("driven by %1").arg(Editor::name(s, p.source)).toStdString();
-        shown.push_back({p.name, expression, p.value, core::parameters::usersOf(s, p.name).dimensions, p.source});
+        shown.push_back({p.name, expression, p.value, core::parameters::usersOf(s, p.name).dimensions, p.source,
+                         p.isText() ? p.text : std::string()});
     }
     if (shown == m_shown) {
         return;  // (geometry dragged: nothing here changes)
@@ -91,7 +94,8 @@ void ParametersPanel::rebuild()
         const Shown& p = m_shown[static_cast<size_t>(row)];
         auto* name = new QTableWidgetItem(QString::fromStdString(p.name));
         auto* expression = new QTableWidgetItem(QString::fromStdString(p.expression));
-        auto* value = new QTableWidgetItem(Editor::number(p.value));
+        const bool text = !p.expression.empty() && p.expression.front() == '"';
+        auto* value = new QTableWidgetItem(text ? QString::fromStdString(p.text) : Editor::number(p.value));
         value->setFlags(value->flags() & ~Qt::ItemIsEditable);
         value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         if (p.source != core::kNoId) {
@@ -107,6 +111,9 @@ void ParametersPanel::rebuild()
         const core::parameters::Users all = core::parameters::usersOf(s, p.name);
         for (const std::string& q : all.parameters) {
             users << QString::fromStdString(q);
+        }
+        for (core::Id t : all.texts) {
+            users << Editor::name(s, t);
         }
         name->setToolTip(users.isEmpty() ? tr("Not used yet") : tr("Used by %1").arg(users.join(QStringLiteral(", "))));
         m_table->setItem(row, kName, name);

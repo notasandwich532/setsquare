@@ -545,6 +545,23 @@ bool Document::renameParameter(const QString& from, const QString& to, QString* 
         }
         working.setConstraintSettings(d, settings);
     }
+    // Texts and annotations using it ($was): $b (pattern copies of texts too; what they show is the same).
+    for (const auto& [id, t] : m_sketch.texts()) {
+        const std::string renamedText = core::parameters::renamedRefs(t.text, was, b);
+        if (renamedText != t.text) {
+            core::Text changed = working.text(id);
+            changed.text = renamedText;
+            working.setText(changed);
+        }
+    }
+    for (const auto& [id, d] : m_sketch.drawnDimensions()) {
+        const std::string renamedText = core::parameters::renamedRefs(d.text, was, b);
+        if (renamedText != d.text) {
+            core::DrawnDimension changed = working.drawnDimension(id);
+            changed.text = renamedText;
+            working.setDrawnDimension(changed);
+        }
+    }
     try {
         core::parameters::update(working);
     }
@@ -579,6 +596,9 @@ bool Document::deleteParameter(const QString& name, QString* error)
         }
         for (core::Id d : users.dimensions) {
             uses << Editor::name(m_sketch, d);
+        }
+        for (core::Id t : users.texts) {
+            uses << Editor::name(m_sketch, t);
         }
         return fail(tr("%1 is used by %2: change those first").arg(QString::fromStdString(was), uses.join(QStringLiteral(", "))));
     }

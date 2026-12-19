@@ -45,16 +45,30 @@ void applySettings(const Sketch& sketch, const std::map<std::string, std::string
 void applySettings(const Sketch& sketch, const std::map<std::string, std::string>& settings,
                    feature::CircularPatternParams& params);
 
-// What uses a parameter: other parameters (by name), and dimensions, patterns and offsets.
+// What uses a parameter: other parameters (by name), dimensions, patterns and offsets, and texts
+// and annotations (as $name).
 struct Users
 {
     std::vector<std::string> parameters;
     std::vector<Id> dimensions;  // (and patterns and offsets)
-    bool empty() const { return parameters.empty() && dimensions.empty(); }
+    std::vector<Id> texts;       // (and annotations)
+    bool empty() const { return parameters.empty() && dimensions.empty() && texts.empty(); }
 };
 Users usersOf(const Sketch& sketch, const std::string& name);
 
-// `expression` with the name `from` (whole, ignoring case) written as `to` instead.
+// `expression` with the name `from` (whole, ignoring case) written as `to` instead. (A text
+// parameter's: its $from.)
 std::string renamed(const std::string& expression, const std::string& from, const std::string& to);
+
+// Parameters in text: $name or ${name} is the parameter's value (a text parameter's text; a
+// number as the drawing's dimensions show it, without trailing zeros); \$ is a $. A name the
+// drawing hasn't got is left as written.
+std::string substitute(const Sketch& sketch, const std::string& text);
+// The names a text uses ($name, ${name}), as written, each once.
+std::vector<std::string> referencedIn(const std::string& text);
+// A text with $from (and ${from}) written as $to.
+std::string renamedRefs(const std::string& text, const std::string& from, const std::string& to);
+// Whether a text uses parameters at all (has a $ not written \$).
+bool hasRefs(const std::string& text);
 
 }  // namespace core::parameters

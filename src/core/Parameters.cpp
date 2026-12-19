@@ -45,6 +45,100 @@ bool namePart(char c)
 {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
 }
+
+// Goes through a text's $name and ${name}: each written as `ref` says (nothing: as it was). With
+// `unescape`, \$ is written $ (else left as \$, as written).
+using RefFn = std::function<std::optional<std::string>(const std::string& name, bool braced)>;
+std::string walk(const std::string& s, bool unescape, const RefFn& ref)
+{
+    std::string out;
+    size_t i = 0;
+    while (i < s.size()) {
+        const char c = s[i];
+        if (c == '\\' && i + 1 < s.size() && s[i + 1] == '$') {
+            out += unescape ? "$" : "\\$";
+            i += 2;
+            continue;
+        }
+        if (c == '$') {
+            std::string name;
+            size_t next = i + 1;
+            bool braced = false;
+            if (i + 1 < s.size() && s[i + 1] == '{') {
+                const size_t close = s.find('}', i + 2);
+                if (close != std::string::npos) {
+                    name = s.substr(i + 2, close - i - 2);
+                    next = close + 1;
+                    braced = true;
+                }
+            }
+            else {
+                size_t j = i + 1;
+                if (j < s.size() && nameStart(s[j])) {
+                    while (j < s.size() && namePart(s[j])) {
+                        ++j;
+                    }
+                    name = s.substr(i + 1, j - i - 1);
+                    next = j;
+                }
+            }
+            const bool valid = !name.empty() && nameStart(name.front()) && std::ranges::all_of(name, namePart);
+            if (valid) {
+                if (const std::optional<std::string> with = ref(name, braced)) {
+                    out += *with;
+                    i = next;
+                    continue;
+                }
+            }
+            out += c;  // (not a parameter: as written)
+            ++i;
+            continue;
+        }
+        out += c;
+        ++i;
+    }
+    return out;
+}
+
+// A number in a text: as the drawing's dimensions round it, without trailing zeros.
+std::string shownNumber(const Sketch& sketch, double v)
+{
+    char text[64];
+    std::snprintf(text, sizeof text, "%.*f", std::max(0, sketch.dimensionDecimals()), v);
+    std::string out = text;
+    if (out.find('.') != std::string::npos) {
+        while (out.back() == '0') {
+            out.pop_back();
+        }
+        if (out.back() == '.') {
+            out.pop_back();
+        }
+    }
+    if (out == "-0") {
+        out = "0";
+    }
+    return out;
+}
+
+std::string shown(const Sketch& sketch, const Parameter& p)
+{
+    return p.isText() ? p.text : shownNumber(sketch, p.value);
+}
+
+// A text parameter's expression without its quotes.
+std::string unquoted(const Parameter& p)
+{
+    const std::string& e = p.expression;
+    if (e.size() < 2 || e.back() != '"') {
+        throw SketchError(p.name + ": a text parameter's value goes in double quotes, \"like this\"");
+    }
+    return e.substr(1, e.size() - 2);
+}
+
+[[noreturn]] void notANumber(const std::string& name)
+{
+    throw SketchError(name + " is text: it goes in texts and annotations (as $" + name + "), not in sums");
+}
 }  // namespace
 
 bool validName(const std::string& name, std::string* why)
@@ -121,13 +215,31 @@ void update(Sketch& sketch, bool features)
         state[i] = State::Working;
         path.push_back(all[i].name);
         try {
-            all[i].value = evaluate(all[i].expression, [&](const std::string& name) -> std::optional<double> {
-                const int j = find(sketch, name);
-                if (j < 0) {
-                    return std::nullopt;
-                }
-                return valueOf(static_cast<size_t>(j));
-            });
+            if (all[i].isText()) {
+                // Text: what's in its quotes, with the parameters it uses ($name) in it.
+                all[i].text = walk(unquoted(all[i]), true, [&](const std::string& name, bool) -> std::optional<std::string> {
+                    const int j = find(sketch, name);
+                    if (j < 0) {
+                        return std::nullopt;
+                    }
+                    valueOf(static_cast<size_t>(j));
+                    return shown(sketch, all[static_cast<size_t>(j)]);
+                });
+                all[i].value = 0.0;
+            }
+            else {
+                all[i].text.clear();
+                all[i].value = evaluate(all[i].expression, [&](const std::string& name) -> std::optional<double> {
+                    const int j = find(sketch, name);
+                    if (j < 0) {
+                        return std::nullopt;
+                    }
+                    if (all[static_cast<size_t>(j)].isText()) {
+                        notANumber(all[static_cast<size_t>(j)].name);
+                    }
+                    return valueOf(static_cast<size_t>(j));
+                });
+            }
         }
         catch (const SketchError& e) {
             const std::string what = e.what();
@@ -146,6 +258,9 @@ void update(Sketch& sketch, bool features)
     // The dimensions: parameters only.
     auto lookup = [&](const std::string& name) -> std::optional<double> {
         const int j = find(sketch, name);
+        if (j >= 0 && all[static_cast<size_t>(j)].isText()) {
+            notANumber(all[static_cast<size_t>(j)].name);
+        }
         return j < 0 ? std::nullopt : std::optional<double>(all[static_cast<size_t>(j)].value);
     };
     std::vector<std::pair<Id, std::string>> driven;
@@ -276,8 +391,55 @@ double valueOf(const Sketch& sketch, const std::string& expression)
 {
     return evaluate(expression, [&](const std::string& name) -> std::optional<double> {
         const int at = find(sketch, name);
+        if (at >= 0 && sketch.parameters()[static_cast<size_t>(at)].isText()) {
+            notANumber(sketch.parameters()[static_cast<size_t>(at)].name);
+        }
         return at < 0 ? std::nullopt : std::optional<double>(sketch.parameters()[static_cast<size_t>(at)].value);
     });
+}
+
+std::string substitute(const Sketch& sketch, const std::string& text)
+{
+    if (text.find('$') == std::string::npos) {
+        return text;
+    }
+    return walk(text, true, [&](const std::string& name, bool) -> std::optional<std::string> {
+        const int j = find(sketch, name);
+        return j < 0 ? std::nullopt : std::optional<std::string>(shown(sketch, sketch.parameters()[static_cast<size_t>(j)]));
+    });
+}
+
+std::vector<std::string> referencedIn(const std::string& text)
+{
+    std::vector<std::string> out;
+    if (text.find('$') == std::string::npos) {
+        return out;
+    }
+    walk(text, false, [&](const std::string& name, bool) -> std::optional<std::string> {
+        if (std::ranges::none_of(out, [&](const std::string& n) { return sameName(n, name); })) {
+            out.push_back(name);
+        }
+        return std::nullopt;
+    });
+    return out;
+}
+
+std::string renamedRefs(const std::string& text, const std::string& from, const std::string& to)
+{
+    if (text.find('$') == std::string::npos) {
+        return text;
+    }
+    return walk(text, false, [&](const std::string& name, bool braced) -> std::optional<std::string> {
+        if (!sameName(name, from)) {
+            return std::nullopt;
+        }
+        return braced ? "${" + to + "}" : "$" + to;
+    });
+}
+
+bool hasRefs(const std::string& text)
+{
+    return !referencedIn(text).empty();
 }
 
 namespace
@@ -325,9 +487,22 @@ Users usersOf(const Sketch& sketch, const std::string& name)
     auto uses = [&](const std::string& expression) {
         return std::ranges::any_of(namesIn(expression), [&](const std::string& n) { return sameName(n, name); });
     };
+    auto refers = [&](const std::string& text) {
+        return std::ranges::any_of(referencedIn(text), [&](const std::string& n) { return sameName(n, name); });
+    };
     for (const Parameter& p : sketch.parameters()) {
-        if (!sameName(p.name, name) && uses(p.expression)) {
+        if (!sameName(p.name, name) && (p.isText() ? refers(p.expression) : uses(p.expression))) {
             out.parameters.push_back(p.name);
+        }
+    }
+    for (const auto& [id, t] : sketch.texts()) {
+        if (!t.isPatternCopy() && refers(t.text)) {
+            out.texts.push_back(id);
+        }
+    }
+    for (const auto& [id, d] : sketch.drawnDimensions()) {
+        if (refers(d.text)) {
+            out.texts.push_back(id);
         }
     }
     for (const auto& [id, c] : sketch.constraints()) {
@@ -341,6 +516,9 @@ Users usersOf(const Sketch& sketch, const std::string& name)
 
 std::string renamed(const std::string& expression, const std::string& from, const std::string& to)
 {
+    if (!expression.empty() && expression.front() == '"') {
+        return renamedRefs(expression, from, to);  // (a text parameter's: its $from)
+    }
     std::string out;
     size_t i = 0;
     const size_t n = expression.size();

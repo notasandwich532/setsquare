@@ -818,17 +818,36 @@ std::vector<Parameter> parametersUsed(const Sketch& from, const Sketch& made, co
             }
         }
     };
+    auto refer = [&](const std::string& text) {  // (texts' and annotations' $name)
+        for (const std::string& n : parameters::referencedIn(text)) {
+            if (names.insert(lower(n)).second) {
+                todo.push_back(n);
+            }
+        }
+    };
     for (const auto& [id, c] : made.constraints()) {
         use(c.expression);
         for (const auto& [setting, expression] : c.settings) {
             use(expression);
         }
     }
+    for (const auto& [id, t] : made.texts()) {
+        refer(t.text);
+    }
+    for (const auto& [id, d] : made.drawnDimensions()) {
+        refer(d.text);
+    }
     while (!todo.empty()) {
         const std::string n = todo.back();
         todo.pop_back();
         if (const int i = parameters::find(from, n); i >= 0) {
-            use(from.parameters()[static_cast<size_t>(i)].expression);
+            const Parameter& p = from.parameters()[static_cast<size_t>(i)];
+            if (p.isText()) {
+                refer(p.expression);
+            }
+            else {
+                use(p.expression);
+            }
         }
     }
     std::vector<Parameter> out;

@@ -350,6 +350,13 @@ patterns and offsets can use them; change a parameter and everything using it up
 letters, digits and `_`, and don't care about case.
 Driven parameters show what they're driven by, in red, and can't be typed into.
 
+**Text parameters**: put the value in double quotes (`part = "Flange A"`). Texts and annotations
+show any parameter, text or number, by writing `$name`, or `${name}` when letters follow it
+(`${width}mm`). Write `\$` for a `$` itself. They update when the parameter changes, and renaming
+a parameter renames it in them too. A text parameter can use others (`title = "$part rev $rev"`),
+but not in sums. Numbers show as dimensions do, without trailing zeros. A `$name` the drawing has
+no parameter for is shown as typed.
+
 ---
 
 ## Appearance

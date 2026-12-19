@@ -1,6 +1,7 @@
 #include "TextShapes.h"
 
 #include <core/Geometry.h>
+#include <core/Parameters.h>
 #include <core/Solver.h>
 
 #include <QDir>
@@ -1934,11 +1935,22 @@ double wrappedHeight(const core::Text& t, double width)
     return (f.capHeight + double(lines.size() - 1) * fm.lineSpacing() + fm.descent()) * f.mmPerPixel;
 }
 
-std::vector<core::TextContour> makeLetters(const core::Text& t, const core::Sketch* sketch, std::vector<core::TextRun>* runs)
+std::vector<core::TextContour> makeLetters(const core::Text& given, const core::Sketch* sketch, std::vector<core::TextRun>* runs)
 {
     if (runs) {
         runs->clear();
     }
+    // What it says: with the parameters it uses ($name) in it.
+    core::Text shownText;
+    const bool refs = sketch && given.text.find('$') != std::string::npos;
+    if (refs) {
+        shownText = given;
+        shownText.letters.clear();
+        shownText.shape.clear();
+        shownText.runs.clear();
+        shownText.text = core::parameters::substitute(*sketch, given.text);
+    }
+    const core::Text& t = refs ? shownText : given;
     if (t.text.empty()) {
         return {};
     }
@@ -2021,8 +2033,20 @@ std::vector<core::TextContour> makeLetters(const core::Text& t, const core::Sket
     return out;
 }
 
-// What a linked text (along a path, or in a box) depends on now, to skip remaking it if unchanged.
+std::size_t placeKey(const core::Sketch& s, const core::Text& t);
+
+// What a linked text (along a path, or in a box) depends on now, to skip remaking it if unchanged;
+// and a text using parameters, what they come to.
 std::size_t linkKey(const core::Sketch& s, const core::Text& t)
+{
+    const std::size_t placed = placeKey(s, t);
+    if (!core::parameters::hasRefs(t.text)) {
+        return placed;
+    }
+    return placed * 1000003u ^ std::hash<std::string>{}(core::parameters::substitute(s, t.text)) ^ 0x5bd1e995u;
+}
+
+std::size_t placeKey(const core::Sketch& s, const core::Text& t)
 {
     if (t.path != core::kNoId) {
         if (!s.hasEntity(t.path)) {
@@ -2071,7 +2095,9 @@ bool fitBox(core::Sketch& sketch, core::Id id, std::string* why)
         return true;
     }
     const Box box = boxOf(sketch, t);
-    const double need = wrappedHeight(t, box.width);
+    core::Text shownText = t;  // (what it says: with the parameters it uses in it)
+    shownText.text = core::parameters::substitute(sketch, t.text);
+    const double need = wrappedHeight(shownText, box.width);
     const double change = need - box.height;
     if (std::abs(change) < 1e-7) {
         return true;
@@ -2135,7 +2161,7 @@ void refreshPathTexts(core::Sketch& sketch)
 {
     std::vector<core::Text> changed;
     for (const auto& [id, t] : sketch.texts()) {
-        if ((t.path != core::kNoId || t.inBox()) && linkKey(sketch, t) != t.layoutKey) {
+        if ((t.path != core::kNoId || t.inBox() || core::parameters::hasRefs(t.text)) && linkKey(sketch, t) != t.layoutKey) {
             changed.push_back(t);
         }
     }
