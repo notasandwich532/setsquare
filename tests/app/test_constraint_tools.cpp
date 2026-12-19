@@ -758,28 +758,38 @@ TEST_CASE("Driven dimensions: measuring only, in brackets, made by over-constrai
     CHECK(loaded.parameters().front().source == r);
     CHECK(loaded.constraint(r).value == Approx(80.0));
 
-    // Driving again (once the other one is out of the way): holding what it measures.
+    // The parameter's name shows on the dimension it measures.
+    CHECK(f.view.formatDimension(f.sketch().constraint(r)).startsWith("(span = 80"));
+
+    // Driving again (once the other one is out of the way): holding what it measures, its driven
+    // parameter an ordinary one which the dimension now uses (the name still showing).
     REQUIRE(f.doc.setDimensionDriven(d, true, &error));
     REQUIRE(f.doc.setDimensionDriven(r, false, &error));
     CHECK(f.sketch().constraint(r).value == Approx(80.0));
     CHECK(f.sketch().constraint(d).driven);
-    REQUIRE(f.doc.setDimensionValue(r, 60.0, &error));
+    CHECK(f.sketch().constraint(r).expression == "span");
+    CHECK(f.sketch().parameters().front().source == kNoId);
+    CHECK(f.sketch().parameters().front().expression == "80");
+    CHECK(f.view.formatDimension(f.sketch().constraint(r)).startsWith("span = 80"));
+    REQUIRE(f.doc.setParameter("span", "60", &error));
     CHECK(f.length(l) == Approx(60.0));
     CHECK(f.length(m) == Approx(30.0));
 
-    // A driving dimension to a parameter: the parameter takes its value, the dimension uses it.
+    // A driving dimension to a parameter: the parameter takes its value (or sum), the dimension
+    // uses it.
     REQUIRE(f.doc.dimensionToParameter(r, "width", &error));
     CHECK(f.sketch().constraint(r).expression == "width");
+    CHECK(f.sketch().parameters().back().expression == "span");
     REQUIRE(f.doc.setParameter("width", "70", &error));
     CHECK(f.length(l) == Approx(70.0));
-    CHECK(f.length(m) == Approx(35.0));
+    CHECK(f.length(m) == Approx(30.0));  // (span still 60)
 
     // Something that follows what it changes itself never settles: refused.
     const Id q = f.doc.addConstraint(CT::Distance, {m}, 35.0, &error);
     REQUIRE(f.sketch().constraint(q).driven);
     REQUIRE(f.doc.dimensionToParameter(q, "own", &error));
     CHECK(!f.doc.setDimensionExpression(e, "own + 1", &error));
-    CHECK(f.length(m) == Approx(35.0));
+    CHECK(f.length(m) == Approx(30.0));
 
     f.doc.undo();
     CHECK(f.sketch().parameters().size() == 2);  // (own gone)

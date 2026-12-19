@@ -24,6 +24,14 @@ std::string number(double v)
     return text;
 }
 
+// A value kept as a parameter's expression: in full (12 significant figures).
+std::string exact(double v)
+{
+    char text[32];
+    std::snprintf(text, sizeof text, "%.12g", v);
+    return text;
+}
+
 bool sameName(const std::string& a, const std::string& b)
 {
     return std::ranges::equal(a, b, [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
@@ -73,6 +81,21 @@ int find(const Sketch& sketch, const std::string& name)
 void update(Sketch& sketch)
 {
     std::vector<Parameter> all = sketch.parameters();
+    // Driven parameters whose dimension is gone, or drives now: ordinary ones, holding its value; a
+    // dimension that drives then uses its parameter (so the link stays, and shows).
+    for (Parameter& p : all) {
+        if (p.source == kNoId || (sketch.hasConstraint(p.source) && sketch.constraint(p.source).driven)) {
+            continue;
+        }
+        if (sketch.hasConstraint(p.source)) {
+            p.value = sketch.constraint(p.source).value;
+            if (sketch.constraint(p.source).expression.empty()) {
+                sketch.setConstraintExpression(p.source, p.name);
+            }
+        }
+        p.expression = exact(p.value);
+        p.source = kNoId;
+    }
     enum class State { Todo, Working, Done };
     std::vector<State> state(all.size(), State::Todo);
     std::vector<std::string> path;  // (the parameters being worked out, for saying where a loop is)
@@ -90,14 +113,8 @@ void update(Sketch& sketch)
             throw SketchError("parameters use each other in a loop: " + loop + all[i].name);
         }
         if (all[i].source != kNoId) {
-            // Driven: what its dimension measures (gone: what it last measured, as a plain value).
-            if (sketch.hasConstraint(all[i].source)) {
-                all[i].value = sketch.constraint(all[i].source).value;
-            }
-            else {
-                all[i].source = kNoId;
-                all[i].expression = number(all[i].value);
-            }
+            // Driven: what its dimension measures.
+            all[i].value = sketch.constraint(all[i].source).value;
             state[i] = State::Done;
             return all[i].value;
         }

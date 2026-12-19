@@ -23,7 +23,8 @@ int find(const Sketch& sketch, const std::string& name);
 
 // Works out every parameter, in the order they use each other, then every dimension with an
 // expression, setting their values. A driven parameter is its dimension's value as last measured
-// (see measure); its dimension gone, it's a plain value from then on. Throws SketchError saying what's wrong: a name it doesn't
+// (see measure). Its dimension gone, it's a plain value from then on; its dimension made driving,
+// likewise, and the dimension then uses it (by name). Throws SketchError saying what's wrong: a name it doesn't
 // know, parameters that use each other in a loop, or an expression that doesn't come out (or
 // comes out as a value the dimension can't have).
 void update(Sketch& sketch);

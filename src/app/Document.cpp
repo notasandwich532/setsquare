@@ -398,6 +398,7 @@ bool Document::setDimensionDriven(core::Id dimension, bool driven, QString* erro
             working.setConstraintValue(dimension, core::measure(working, c.type, c.refs, c.flip));
         }
         working.setConstraintDriven(dimension, driven);
+        core::parameters::update(working);  // (a driven parameter of it: an ordinary one it uses now)
     }
     catch (const core::SketchError& e) {
         return fail(errorText(e));
