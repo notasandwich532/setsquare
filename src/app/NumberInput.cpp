@@ -188,8 +188,12 @@ bool ExpressionSpinBox::read(const QString& text, double& value) const
     if (usesNames) {
         m_expression = typed;
     }
-    else if (!(!m_expression.isEmpty() && std::abs(value - m_before) < 1e-12 && textFromValue(value) == typed)) {
-        m_expression.clear();
+    else if (!m_expression.isEmpty()) {
+        double was = 0.0;
+        bool sum = false;
+        if (!(readWithNames(m_expression, was, sum) && textFromValue(was) == typed)) {
+            m_expression.clear();
+        }
     }
     return true;
 }
@@ -329,8 +333,12 @@ bool ExpressionCountBox::read(const QString& text, int& value) const
     if (usesNames) {
         m_expression = typed;
     }
-    else if (!(!m_expression.isEmpty() && value == m_before && textFromValue(value) == typed)) {
-        m_expression.clear();
+    else if (!m_expression.isEmpty()) {
+        double was = 0.0;
+        bool sum = false;
+        if (!(readWithNames(m_expression, was, sum) && textFromValue(static_cast<int>(std::lround(was))) == typed)) {
+            m_expression.clear();
+        }
     }
     return true;
 }

@@ -283,6 +283,19 @@ core::Color colorArg(py::handle h)
     throw py::type_error("a colour is '#rrggbb' or an (r, g, b[, a]) tuple");
 }
 
+// A text's setting given as a number (a plain value) or a string (a sum, or using parameters: kept
+// in Text::settings, worked out when the text's made).
+void setTextSetting(core::Text& t, const char* key, py::handle v, double& field)
+{
+    if (py::isinstance<py::str>(v)) {
+        t.settings[key] = v.cast<std::string>();
+    }
+    else {
+        field = v.cast<double>();
+        t.settings.erase(key);
+    }
+}
+
 // A colour argument that may also be a gradient (setsquare.linear / setsquare.radial).
 struct PaintArg
 {
@@ -2254,12 +2267,12 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         }, py::arg("at"),
            "The size of the closed area around `at` (of the active layer's geometry), in mm^2, its holes taken off; "
            "None if `at` isn't enclosed.")
-        .def("text", [](const SketchH&, const std::string& text, py::object at, double height, py::object font,
-                        double angle, bool bold, bool italic, const std::string& outline, double minThickness,
-                        py::object color, double spacing, const std::string& align, py::object valign,
+        .def("text", [](const SketchH&, const std::string& text, py::object at, py::object height, py::object font,
+                        py::object angle, bool bold, bool italic, const std::string& outline, py::object minThickness,
+                        py::object color, py::object spacing, const std::string& align, py::object valign,
                         bool flipH, bool flipV, py::object path, py::object box, bool wrapLines, bool grow) {
             core::Text t;
-            t.spacing = spacing;
+            setTextSetting(t, "spacing", spacing, t.spacing);
             t.flipH = flipH;
             t.flipV = flipV;
             if ((wrapLines || grow) && box.is_none()) {
@@ -2308,14 +2321,14 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
 
             t.text = text;
             t.font = font.is_none() ? textshapes::defaultFamily().toStdString() : font.cast<std::string>();
-            t.height = height;
-            t.angle = angle;
+            setTextSetting(t, "height", height, t.height);
+            setTextSetting(t, "angle", angle, t.angle);
             t.bold = bold;
             t.italic = italic;
             if (!core::textOutlineFromString(outline, t.outline)) {
                 throw py::value_error("outline: 'as_designed', 'merged' or 'silhouette'");
             }
-            t.minThickness = minThickness;
+            setTextSetting(t, "min_thickness", minThickness, t.minThickness);
             if (!color.is_none()) {
                 const PaintArg p = paintArg(color);
                 t.hasColor = true;
@@ -2343,7 +2356,8 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            py::arg("flip_h") = false, py::arg("flip_v") = false, py::arg("path") = py::none(),
            py::arg("box") = py::none(), py::arg("wrap") = false, py::arg("grow") = false,
            "Text with its baseline starting at `at` (a point, or (x, y) for a new one). height: capital letters, "
-           "mm. outline: 'as_designed', 'merged' (overlaps joined) or 'silhouette' (outside edge only). "
+           "mm (height, angle, spacing and min_thickness may be strings: a sum, or using parameters, which they "
+           "then follow). outline: 'as_designed', 'merged' (overlaps joined) or 'silhouette' (outside edge only). "
            "min_thickness: thicken any part narrower than this (mm). color: fill it in the drawing. Lines split "
            "at \\n. spacing: extra between letters, % of the size. align/valign: which part sits on `at`. "
            "flip_h/flip_v: mirrored. box=(corner, opposite): in a box (a construction rectangle made between them; "
@@ -2364,15 +2378,15 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             }
             core::Text t = sketch().text(id);
             if (!str.is_none()) t.text = str.cast<std::string>();
-            if (!height.is_none()) t.height = height.cast<double>();
+            if (!height.is_none()) setTextSetting(t, "height", height, t.height);
             if (!font.is_none()) t.font = font.cast<std::string>();
-            if (!angle.is_none()) t.angle = angle.cast<double>();
+            if (!angle.is_none()) setTextSetting(t, "angle", angle, t.angle);
             if (!bold.is_none()) t.bold = bold.cast<bool>();
             if (!italic.is_none()) t.italic = italic.cast<bool>();
             if (!outline.is_none() && !core::textOutlineFromString(outline.cast<std::string>(), t.outline)) {
                 throw py::value_error("outline: 'as_designed', 'merged' or 'silhouette'");
             }
-            if (!minThickness.is_none()) t.minThickness = minThickness.cast<double>();
+            if (!minThickness.is_none()) setTextSetting(t, "min_thickness", minThickness, t.minThickness);
             if (!color.is_none()) {
                 const PaintArg p = paintArg(color);
                 t.hasColor = true;
@@ -2380,7 +2394,7 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 t.gradient = p.gradient;
             }
             if (!spacing.is_none()) {
-                t.spacing = spacing.cast<double>();
+                setTextSetting(t, "spacing", spacing, t.spacing);
             }
             if ((!align.is_none() && !core::textAlignFromString(align.cast<std::string>(), t.align))
                 || (!valign.is_none() && !core::textVAlignFromString(valign.cast<std::string>(), t.valign))) {

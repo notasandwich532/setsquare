@@ -30,3 +30,24 @@ for bad, says in [(lambda: s.delete_parameter("rev"), "used by"),
     except ValueError as e:
         assert says in str(e), e
 print("ok")
+
+# A text's size from a parameter (or a sum): kept, and followed.
+s.parameter("h", 8)
+big = s.text("H", (0, 60), height="h / 2", spacing="h")
+assert abs(big.height - 4) < 1e-9 and abs(big.spacing - 8) < 1e-9
+tall = big.bounds[3] - big.bounds[1]
+s.parameter("h", 16)
+assert abs(big.height - 8) < 1e-9
+assert big.bounds[3] - big.bounds[1] > 1.5 * tall          # its letters remade
+s.rename_parameter("h", "size")
+s.parameter("size", 6)
+assert abs(big.height - 3) < 1e-9
+try:
+    s.parameter("size", -2)
+    raise AssertionError("a height below 0 should be refused")
+except ValueError as e:
+    assert "height" in str(e), e
+s.edit_text(big, height=5)                                 # a number: a plain value again
+s.parameter("size", 20)
+assert abs(big.height - 5) < 1e-9
+print("ok, sizes")

@@ -521,6 +521,9 @@ std::string toJson(const Sketch& sketch, bool compact, const std::vector<std::st
             if (t.minThickness > 0.0) {
                 j["min_thickness"] = t.minThickness;
             }
+            if (!t.settings.empty()) {
+                j["settings"] = t.settings;
+            }
             if (t.spacing != 0.0) {
                 j["spacing"] = t.spacing;
             }
@@ -863,6 +866,7 @@ Sketch fromJson(const std::string& text, std::vector<std::string>* history, int*
             t.height = j.value("height", 10.0);
             t.angle = j.value("angle", 0.0);
             t.minThickness = j.value("min_thickness", 0.0);
+            t.settings = j.value("settings", std::map<std::string, std::string>{});
             t.spacing = j.value("spacing", 0.0);
             t.flipH = j.value("flip_h", false);
             t.flipV = j.value("flip_v", false);

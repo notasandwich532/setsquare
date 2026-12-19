@@ -547,10 +547,12 @@ bool Document::renameParameter(const QString& from, const QString& to, QString* 
     }
     // Texts and annotations using it ($was): $b (pattern copies of texts too; what they show is the same).
     for (const auto& [id, t] : m_sketch.texts()) {
-        const std::string renamedText = core::parameters::renamedRefs(t.text, was, b);
-        if (renamedText != t.text) {
-            core::Text changed = working.text(id);
-            changed.text = renamedText;
+        core::Text changed = working.text(id);
+        changed.text = core::parameters::renamedRefs(t.text, was, b);
+        for (auto& [key, expression] : changed.settings) {  // (its height, ..., worked out)
+            expression = core::parameters::renamed(expression, was, b);
+        }
+        if (changed.text != t.text || changed.settings != t.settings) {
             working.setText(changed);
         }
     }

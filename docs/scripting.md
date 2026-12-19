@@ -139,6 +139,7 @@ s.parameters                             # each with .name, .expression, .value
 s.parameter("part", text="Flange A")     # a text parameter (or s.parameter("part", '"Flange A"'))
 t = s.text("$part, ${width}mm, \\$5", (0, 0), 5)   # $name / ${name} in texts and annotations; \$ is a $
 t.shown                                  # "Flange A, 120mm, $5" (t.text: as typed; an annotation's .shown too)
+t = s.text("Title", (0, 0), height="h / 2")       # height, angle, spacing, min_thickness: a sum or parameters, followed
 k = s.rectangular_pattern(items, count="holes", spacing="pitch")   # patterns follow them too
 k = s.circular_pattern(items, s.origin, count="holes")              # (a count must come out whole)
 k = s.set_pattern(k, spacing=12)         # a number: that setting is a plain value again

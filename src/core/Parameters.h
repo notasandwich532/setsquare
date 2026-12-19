@@ -27,8 +27,13 @@ int find(const Sketch& sketch, const std::string& name);
 // likewise, and the dimension then uses it (by name). Throws SketchError saying what's wrong: a name it doesn't
 // know, parameters that use each other in a loop, or an expression that doesn't come out (or
 // comes out as a value the dimension can't have).
-// Without `features`: parameters and dimensions only (a drag going on: no pattern remade).
+// Without `features`: parameters and dimensions only (a drag going on: no pattern remade). Texts'
+// settings worked out too (their letters are then remade by the app: textshapes::refreshPathTexts).
 void update(Sketch& sketch, bool features = true);
+
+// A text's settings worked out (Text::settings) into its fields; true if any changed. Throws
+// SketchError saying which (a height not above 0, a thickness below 0, a name it doesn't know).
+bool applyTextSettings(const Sketch& sketch, Text& text);
 
 // Driven dimensions' values measured from the geometry as it is, and driven parameters' with them.
 // True if a driven parameter that something uses changed: then update and solve again (core::solve

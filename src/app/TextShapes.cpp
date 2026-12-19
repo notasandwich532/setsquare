@@ -2039,11 +2039,16 @@ std::size_t placeKey(const core::Sketch& s, const core::Text& t);
 // and a text using parameters, what they come to.
 std::size_t linkKey(const core::Sketch& s, const core::Text& t)
 {
-    const std::size_t placed = placeKey(s, t);
-    if (!core::parameters::hasRefs(t.text)) {
-        return placed;
+    std::size_t key = placeKey(s, t);
+    if (core::parameters::hasRefs(t.text)) {
+        key = key * 1000003u ^ std::hash<std::string>{}(core::parameters::substitute(s, t.text)) ^ 0x5bd1e995u;
     }
-    return placed * 1000003u ^ std::hash<std::string>{}(core::parameters::substitute(s, t.text)) ^ 0x5bd1e995u;
+    if (!t.settings.empty()) {  // (sizes worked out from parameters: as they are now)
+        for (double v : {t.height, t.spacing, t.angle, t.minThickness}) {
+            key = key * 1000003u ^ std::hash<double>{}(v);
+        }
+    }
+    return key;
 }
 
 std::size_t placeKey(const core::Sketch& s, const core::Text& t)
@@ -2161,7 +2166,8 @@ void refreshPathTexts(core::Sketch& sketch)
 {
     std::vector<core::Text> changed;
     for (const auto& [id, t] : sketch.texts()) {
-        if ((t.path != core::kNoId || t.inBox() || core::parameters::hasRefs(t.text)) && linkKey(sketch, t) != t.layoutKey) {
+        if ((t.path != core::kNoId || t.inBox() || !t.settings.empty() || core::parameters::hasRefs(t.text))
+            && linkKey(sketch, t) != t.layoutKey) {
             changed.push_back(t);
         }
     }

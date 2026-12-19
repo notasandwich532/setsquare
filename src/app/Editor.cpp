@@ -660,10 +660,15 @@ namespace
 QString textArgs(const core::Sketch& sketch, const core::Text& t)
 {
     QStringList args;
-    args << QStringLiteral("height=") + Editor::number(t.height);
+    // (a setting worked out from parameters: as its expression)
+    auto value = [&](const char* key, double v) {
+        const auto it = t.settings.find(key);
+        return it != t.settings.end() ? pyString(it->second) : Editor::number(v);
+    };
+    args << QStringLiteral("height=") + value("height", t.height);
     args << QStringLiteral("font=") + pyString(t.font);
     if (t.angle != 0.0 && !t.inBox() && t.path == core::kNoId) {  // (a box or path sets its own)
-        args << QStringLiteral("angle=") + Editor::number(t.angle);
+        args << QStringLiteral("angle=") + value("angle", t.angle);
     }
     if (t.bold) {
         args << QStringLiteral("bold=True");
@@ -674,15 +679,15 @@ QString textArgs(const core::Sketch& sketch, const core::Text& t)
     if (t.outline != core::TextOutline::AsDesigned) {
         args << QStringLiteral("outline=\"%1\"").arg(QString::fromLatin1(core::toString(t.outline)));
     }
-    if (t.minThickness > 0.0) {
-        args << QStringLiteral("min_thickness=") + Editor::number(t.minThickness);
+    if (t.minThickness > 0.0 || t.settings.contains("min_thickness")) {
+        args << QStringLiteral("min_thickness=") + value("min_thickness", t.minThickness);
     }
     if (t.hasColor) {
         args << (t.gradient.active() ? QStringLiteral("color=") + Editor::gradientCall(sketch, t.gradient)
                                      : QStringLiteral("color=\"%1\"").arg(QString::fromStdString(t.color.hex())));
     }
-    if (t.spacing != 0.0) {
-        args << QStringLiteral("spacing=") + Editor::number(t.spacing);
+    if (t.spacing != 0.0 || t.settings.contains("spacing")) {
+        args << QStringLiteral("spacing=") + value("spacing", t.spacing);
     }
     if (t.align != core::TextAlign::Left) {
         args << QStringLiteral("align=\"%1\"").arg(QString::fromLatin1(core::toString(t.align)));
@@ -708,6 +713,7 @@ QString textArgs(const core::Sketch& sketch, const core::Text& t)
 
 Id Editor::text(core::Text t)
 {
+    core::parameters::applyTextSettings(m_sketch, t);  // (sizes worked out from parameters)
     settleGradient(t.gradient, t.color, m_sketch.activeLayer());
     textshapes::update(t, &m_sketch);
     const Id id = m_sketch.addText(t);
@@ -750,6 +756,7 @@ Id Editor::textBox(core::Text t, Id corner, Id opposite)
         }
     }
     t.path = core::kNoId;
+    core::parameters::applyTextSettings(m_sketch, t);
     settleGradient(t.gradient, t.color, m_sketch.activeLayer());
     textshapes::update(t, &m_sketch);
     const Id id = m_sketch.addText(t);
@@ -778,6 +785,7 @@ void Editor::setText(core::Text t)
                                     .arg(name(m_sketch, t.id), name(m_sketch, t.copyOf))
                                     .toStdString());
     }
+    core::parameters::applyTextSettings(m_sketch, t);
     settleGradient(t.gradient, t.color, m_sketch.layerOf(t.id));
     textshapes::update(t, &m_sketch);
     m_sketch.setText(t);

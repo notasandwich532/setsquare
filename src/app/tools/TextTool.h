@@ -37,6 +37,8 @@ private:
         Point,  // (editing an older point-anchored text)
     };
     Kind kind() const;
+    // The number boxes a setting can be worked out in (Text::settings), by its name.
+    std::vector<std::pair<std::string, QDoubleSpinBox*>> numberBoxes() const;
     bool alongPath() const { return kind() == Kind::Path; }
     // The box's corners as picked so far (the second following the cursor until it's placed).
     bool corners(core::Vec2& a, core::Vec2& b) const;

@@ -1,8 +1,9 @@
-﻿#include "TextTool.h"
+#include "TextTool.h"
 
 #include "../CommandPanel.h"
 #include "../Document.h"
 #include "../FontPicker.h"
+#include "../NumberInput.h"
 #include "../SketchView.h"
 #include "../TextShapes.h"
 #include "../Theme.h"
@@ -126,6 +127,12 @@ void TextTool::buildPanel()
     m_thickness->setToolTip(QObject::tr("Thickens any part of the letters narrower than this (0: as the font has them)"));
     m_thickness->setSpecialValueText(QObject::tr("Off"));
 
+    // What its sizes are worked out from (parameters, a sum), shown to change.
+    for (const auto& [key, box] : numberBoxes()) {
+        if (const auto it = t.settings.find(key); it != t.settings.end()) {
+            static_cast<ExpressionSpinBox*>(box)->setExpression(QString::fromStdString(it->second));
+        }
+    }
     if (m_editing != kNoId) {
         if (t.inBox()) {
             setPicked(m_corner, {t.anchor});
@@ -144,6 +151,11 @@ void TextTool::buildPanel()
         }
         m_type->setEnabled(false);
     }
+}
+
+std::vector<std::pair<std::string, QDoubleSpinBox*>> TextTool::numberBoxes() const
+{
+    return {{"height", m_height}, {"spacing", m_spacing}, {"angle", m_angle}, {"min_thickness", m_thickness}};
 }
 
 TextTool::Kind TextTool::kind() const
@@ -178,6 +190,14 @@ core::Text TextTool::settings() const
     t.grow = t.wrap && m_boxHeight->currentIndex() == 1;
     t.outline = static_cast<core::TextOutline>(m_outline->currentIndex());
     t.minThickness = m_thickness->value();
+    // Typed as a sum or using parameters: kept, worked out from them (Text::settings).
+    t.settings.clear();
+    for (const auto& [key, box] : numberBoxes()) {
+        const QString e = static_cast<ExpressionSpinBox*>(box)->expression();
+        if (!e.isEmpty() && (key != std::string("angle") || kind() == Kind::Point)) {
+            t.settings[key] = e.toStdString();
+        }
+    }
     if (kind() == Kind::Path) {
         if (const auto chain = pathChain()) {
             t.path = chain->front();

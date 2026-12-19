@@ -422,6 +422,10 @@ struct Text
     bool hasColor = false;
     Color color;  // when set: filled in this colour in the drawing (else like plain geometry)
     Gradient gradient;  // when active (hasColor too): filled with this rather than `color`
+    // Settings worked out from the drawing's parameters (or a sum), by name: "height", "spacing",
+    // "angle" (at a point only), "min_thickness"; the field then holds what it comes to (see
+    // core::parameters::applyTextSettings). Settings not here are plain values.
+    std::map<std::string, std::string> settings;
 
     // The letters: closed contours in text space (mm; x along the baseline from the anchor, y
     // up), filled by the non-zero winding rule. Made by the app from the settings above, as the

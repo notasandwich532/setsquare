@@ -833,6 +833,9 @@ std::vector<Parameter> parametersUsed(const Sketch& from, const Sketch& made, co
     }
     for (const auto& [id, t] : made.texts()) {
         refer(t.text);
+        for (const auto& [setting, expression] : t.settings) {
+            use(expression);
+        }
     }
     for (const auto& [id, d] : made.drawnDimensions()) {
         refer(d.text);

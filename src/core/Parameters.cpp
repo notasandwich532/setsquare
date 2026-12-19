@@ -278,6 +278,20 @@ void update(Sketch& sketch, bool features)
         }
     }
 
+    // Texts' settings.
+    std::vector<Text> resized;
+    for (const auto& [id, t] : sketch.texts()) {
+        if (!t.settings.empty()) {
+            Text changed = t;
+            if (applyTextSettings(sketch, changed)) {
+                resized.push_back(std::move(changed));
+            }
+        }
+    }
+    for (Text& t : resized) {
+        sketch.setText(std::move(t));
+    }
+
     // Patterns' and offsets' settings. (A pattern given a new count is made again, with a new id.)
     if (!features) {
         return;
@@ -398,6 +412,46 @@ double valueOf(const Sketch& sketch, const std::string& expression)
     });
 }
 
+bool applyTextSettings(const Sketch& sketch, Text& t)
+{
+    const Text before = t;
+    for (const auto& [key, expression] : t.settings) {
+        double v = 0.0;
+        try {
+            v = valueOf(sketch, expression);
+        }
+        catch (const SketchError& e) {
+            throw SketchError("text t" + std::to_string(t.id) + " (" + key + " = " + expression + "): " + e.what());
+        }
+        auto refuse = [&](const char* why) {
+            throw SketchError("text t" + std::to_string(t.id) + " (" + key + " = " + expression + "): " + why + ", not "
+                              + number(v));
+        };
+        if (key == "height") {
+            if (!(v > 0.0)) {
+                refuse("a height has to be more than 0");
+            }
+            t.height = v;
+        }
+        else if (key == "spacing") {
+            t.spacing = v;
+        }
+        else if (key == "angle") {
+            if (t.path == kNoId && !t.inBox()) {  // (a path or box sets its own)
+                t.angle = v;
+            }
+        }
+        else if (key == "min_thickness") {
+            if (v < 0.0) {
+                refuse("a thickness can't be less than 0");
+            }
+            t.minThickness = v;
+        }
+    }
+    return t.height != before.height || t.spacing != before.spacing || t.angle != before.angle
+        || t.minThickness != before.minThickness;
+}
+
 std::string substitute(const Sketch& sketch, const std::string& text)
 {
     if (text.find('$') == std::string::npos) {
@@ -496,7 +550,8 @@ Users usersOf(const Sketch& sketch, const std::string& name)
         }
     }
     for (const auto& [id, t] : sketch.texts()) {
-        if (!t.isPatternCopy() && refers(t.text)) {
+        const bool setting = std::ranges::any_of(t.settings, [&](const auto& kv) { return uses(kv.second); });
+        if (!t.isPatternCopy() && (refers(t.text) || setting)) {
             out.texts.push_back(id);
         }
     }

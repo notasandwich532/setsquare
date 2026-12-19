@@ -4,6 +4,7 @@
 #include "CommandPanel.h"
 #include "Document.h"
 #include "FontPicker.h"
+#include "NumberInput.h"
 #include "SketchView.h"
 #include "Snapshot.h"
 #include "TextShapes.h"
@@ -430,4 +431,50 @@ TEST_CASE("Text using parameters ($name) is reshaped as they change; \\$ is a $"
     // Saved as typed; shown worked out again when loaded.
     const Sketch loaded = fromJson(toJson(doc.sketch()));
     CHECK(loaded.text(id).text == "$part");
+}
+
+TEST_CASE("Text tool: a height typed as a parameter is kept, followed, and shown again to edit", "[text][parameters]")
+{
+    Document doc;
+    SketchView view(doc);
+    view.resize(1000, 700);
+    view.show();
+    view.resetView();
+    REQUIRE(doc.setParameter("h", "8"));
+    Id id = kNoId;
+    doc.edit("text", [&](Editor& ed) {
+        Sketch& s = const_cast<Sketch&>(ed.sketch());
+        Text t = sample("H");
+        t.anchor = s.addPoint(0, 0);
+        id = ed.text(t);
+    });
+    auto panelBox = [&](const char* name) {
+        QCoreApplication::processEvents();
+        auto* panel = view.findChild<CommandPanel*>("commandPanel");
+        REQUIRE(panel != nullptr);
+        auto* box = panel->findChild<ExpressionSpinBox*>(name);
+        REQUIRE(box != nullptr);
+        return box;
+    };
+    view.editText(id);
+    ExpressionSpinBox* height = panelBox("height");
+    height->setFocus();
+    height->selectAll();
+    QTest::keyClicks(height, "h * 2");
+    QTest::keyClick(height, Qt::Key_Tab);
+    view.findChild<CommandPanel*>("commandPanel")->findChild<QPushButton*>("ok")->click();
+    QCoreApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(doc.sketch().text(id).settings.at("height") == "h * 2");
+    CHECK(doc.sketch().text(id).height == Approx(16.0));
+
+    REQUIRE(doc.setParameter("h", "3"));
+    CHECK(doc.sketch().text(id).height == Approx(6.0));
+    view.editText(id);  // opened again: what it's worked out from
+    CHECK(panelBox("height")->expression() == "h * 2");
+    view.setTool(ToolKind::Select);
+
+    // Saved and loaded with it.
+    const Sketch loaded = fromJson(toJson(doc.sketch()));
+    CHECK(loaded.text(id).settings.at("height") == "h * 2");
 }

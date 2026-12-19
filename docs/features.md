@@ -346,7 +346,7 @@ being refused.
 ### Parameters
 
 The **Parameters** panel (View → Parameters; hidden at first) holds named values (`width = 120`, `hole = width / 10`). Dimensions,
-patterns and offsets can use them; change a parameter and everything using it updates. Names are
+patterns, offsets and a text's height, character spacing, angle and minimum thickness can use them; change a parameter and everything using it updates. Names are
 letters, digits and `_`, and don't care about case.
 Driven parameters show what they're driven by, in red, and can't be typed into.
 
