@@ -36,6 +36,10 @@ struct SvgOptions
     bool hatchLines = false;
     // The dimensions and notes drawn on the drawing (see DrawnDimension), in their colours.
     bool dimensions = true;
+    // For pictures (PNG, JPG): each solid or gradient fill edged with a line this wide (mm) in its
+    // own paint, so fills that meet leave no faint seam where their anti-aliased edges overlap.
+    // 0: none (SVG, PDF: their outlines exact).
+    double fillSeal = 0.0;
 };
 
 // SVG of the drawing as Presentation view shows it: fills (with their holes) under strokes, in

@@ -1093,9 +1093,15 @@ std::string writeSvg(const Sketch& s, const SvgOptions& o, SvgPieces* pieces)
                     }
                     continue;
                 }
+                // (A picture's: edged in its own paint, against seams where fills meet.)
+                const bool seal = o.fillSeal > 0.0 && !pattern;
                 out << indent << "  <path d=\"" << d << '"'
                     << (pattern ? " fill=\"" + *pattern + '"' : paintAttrs("fill", a.color, a.gradient))
-                    << " fill-rule=\"evenodd\" stroke=\"none\"/>\n";
+                    << " fill-rule=\"evenodd\""
+                    << (seal ? paintAttrs("stroke", a.color, a.gradient) + " stroke-width=\"" + num(o.fillSeal)
+                                   + "\" stroke-linejoin=\"round\""
+                             : std::string(" stroke=\"none\""))
+                    << "/>\n";
             }
             close();
         }

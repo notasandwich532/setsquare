@@ -146,10 +146,42 @@ struct FolderH
     Id id = kNoId;
 };
 
+const core::Entity& entity(Id id);
+py::object wrap(Id id);
+
+// A spline's first or last end: a piece's own; a whole open one's first or last point when the
+// curve ends on it. None else (a closed one, or one whose ends are pulled by its points):
+// AttributeError, so getattr(c, "start", None) works.
+py::object splineEnd(Id id, bool first)
+{
+    entity(id);
+    const core::Spline& s = sketch().spline(id);
+    if (s.isPiece()) {
+        return wrap(first ? s.start : s.end);
+    }
+    if (!s.closed && !s.points.empty()) {
+        const core::curve::Path p = core::curve::pathOf(sketch(), id);
+        const core::Vec2 at = p.at(first ? 0.0 : p.end());
+        const Id point = first ? s.points.front() : s.points.back();
+        const core::Point& q = sketch().point(point);
+        if (std::hypot(q.x - at.x, q.y - at.y) < 1e-6) {
+            return wrap(point);
+        }
+    }
+    throw py::attribute_error(s.closed ? "a closed spline has no ends" : "this spline doesn't end on a point of its own");
+}
+
+// Why an item that was in the sketch isn't now (for a handle a script still holds).
+std::string gone(const std::string& what, Id id)
+{
+    return what + " " + std::to_string(id) + " no longer exists: it was deleted (or undone). Deleting a curve "
+        "deletes the points it's built on too, unless something else uses them";
+}
+
 const core::Entity& entity(Id id)
 {
     if (!sketch().hasEntity(id)) {
-        throw py::value_error("item " + std::to_string(id) + " no longer exists");
+        throw py::value_error(gone("item", id));
     }
     return sketch().entity(id);
 }
@@ -212,12 +244,20 @@ py::list wrapAll(const std::vector<Id>& ids)
 Id idOf(py::handle h)
 {
     if (py::isinstance<Item>(h)) {
-        return h.cast<Item&>().id;
+        const Id id = h.cast<Item&>().id;
+        if (!isItem(id)) {
+            // (a handle held from before: say what it was)
+            std::string what = py::str(py::type::of(h).attr("__name__")).cast<std::string>();
+            std::ranges::transform(what, what.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            throw py::value_error(gone(what, id));
+        }
+        return id;
     }
     if (py::isinstance<py::int_>(h)) {
         return h.cast<Id>();
     }
-    throw py::type_error("expected a sketch item (point, line, circle, arc or constraint)");
+    throw py::type_error("expected a sketch item (point, line, circle, arc or constraint), not "
+                         + py::str(py::type::of(h).attr("__name__")).cast<std::string>());
 }
 
 std::vector<Id> idsOf(const py::args& args)
@@ -408,10 +448,11 @@ std::pair<double, double> pairOf(py::handle h, const char* what)
 Id pointArg(Editor& ed, py::handle h)
 {
     if (py::isinstance<PointH>(h)) {
-        return h.cast<PointH&>().id;
+        return idOf(h);  // (checked: a point deleted since says so)
     }
     if (py::isinstance<Item>(h)) {
-        throw py::type_error("expected a point or an (x, y) pair");
+        throw py::type_error("expected a point or an (x, y) pair, not a "
+                             + py::str(py::type::of(h).attr("__name__")).cast<std::string>());
     }
     const auto [x, y] = pairOf(h, "a point");
     return ed.point(x, y);
@@ -571,8 +612,22 @@ py::object addConstraint(ConstraintType type, std::vector<Id> refs, py::object v
                          std::uint8_t flip = 0)
 {
     double v = 0.0;
+    std::string expression;  // (a value given as a sum or using parameters: kept, and followed)
     if (core::isDimension(type) || type == ConstraintType::Ratio) {
-        if (value.is_none()) {
+        if (py::isinstance<py::str>(value)) {
+            expression = value.cast<std::string>();
+            try {
+                v = core::parameters::valueOf(sketch(), expression);
+            }
+            catch (const core::SketchError& e) {
+                throw py::value_error("value \"" + expression + "\": " + e.what());
+            }
+        }
+        else if (!value.is_none() && !py::isinstance<py::int_>(value) && !py::isinstance<py::float_>(value)) {
+            throw py::type_error("value: a number, or a string (a sum, or using parameters: \"w / 2\"), not "
+                                 + py::str(py::type::of(value)).cast<std::string>());
+        }
+        else if (value.is_none()) {
             // Measure in the normalised order (point before line).
             std::vector<Id> measured = refs;
             if (type == ConstraintType::Distance && measured.size() == 2
@@ -598,6 +653,14 @@ py::object addConstraint(ConstraintType type, std::vector<Id> refs, py::object v
     const Id id = call.target().addConstraint(type, std::move(refs), v, &error, lx, ly, flip);
     if (id == kNoId) {
         throw py::value_error(error.toStdString());
+    }
+    // (Added driven, as it would over-constrain: it measures, so it doesn't follow the expression.)
+    bool plain = false;
+    QString::fromStdString(expression).trimmed().toDouble(&plain);
+    if (!expression.empty() && !plain && !call.target().sketch().constraint(id).driven) {
+        if (!call.target().setDimensionExpression(id, QString::fromStdString(expression), &error)) {
+            throw py::value_error(error.toStdString());
+        }
     }
     return wrap(id);
 }
@@ -1219,16 +1282,11 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                                  "Its points: on the curve (fit) or pulling it (control).")
         .def_property_readonly("kind", [](const SplineH& sp) { entity(sp.id); return std::string(core::toString(sketch().spline(sp.id).kind)); })
         .def_property_readonly("closed", [](const SplineH& sp) { entity(sp.id); return sketch().spline(sp.id).closed; })
-        .def_property_readonly("start", [](const SplineH& sp) -> py::object {
-            entity(sp.id);
-            const core::Spline& s = sketch().spline(sp.id);
-            return s.isPiece() ? wrap(s.start) : py::none();
-        }, "A trimmed piece's first end (None for a whole spline).")
-        .def_property_readonly("end", [](const SplineH& sp) -> py::object {
-            entity(sp.id);
-            const core::Spline& s = sketch().spline(sp.id);
-            return s.isPiece() ? wrap(s.end) : py::none();
-        })
+        .def_property_readonly("start", [](const SplineH& sp) { return splineEnd(sp.id, true); },
+                               "Its first end: a trimmed piece's, or a whole open spline's first point (where it "
+                               "starts). A closed spline has none (AttributeError).")
+        .def_property_readonly("end", [](const SplineH& sp) { return splineEnd(sp.id, false); },
+                               "Its last end (as start).")
         .def_property_readonly("length", [](const SplineH& sp) { entity(sp.id); return core::curve::pathOf(sketch(), sp.id).length(); })
         .def("__repr__", [](const SplineH& sp) {
             if (!sketch().hasEntity(sp.id)) {

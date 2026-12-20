@@ -1771,7 +1771,9 @@ bool Document::exportImage(const QString& path, const core::exporter::SvgOptions
     }
     core::exporter::SvgPieces pieces;
     QSizeF mm;
-    if (!exportPieces(m_sketch, o, pieces, mm, error)) {
+    core::exporter::SvgOptions sealed = o;
+    sealed.fillSeal = 25.4 / image.dpi;  // (a pixel: fills that meet leave no seam)
+    if (!exportPieces(m_sketch, sealed, pieces, mm, error)) {
         return false;
     }
     const QSize pixels = pixelsFor(mm, image.dpi);
