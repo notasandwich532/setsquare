@@ -1,23 +1,30 @@
 # Use vcpkg's CPython only. Without these hints CMake happily finds whatever Python is
 # installed on the machine (registry, PATH, Windows Store), which is exactly what bundling
 # is meant to avoid.
+# SETSQUARE_ANY_PYTHON: use whatever Python 3.14 CMake finds (conda, a CI image, the system's)
+# instead, its standard library bundled the same way.
+option(SETSQUARE_ANY_PYTHON "Embed any Python 3.14 found, not only vcpkg's" OFF)
 set(_py_root "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}")
-set(Python_ROOT_DIR "${_py_root}")
-set(Python_FIND_STRATEGY LOCATION)
-set(Python_FIND_REGISTRY NEVER)
-set(Python_FIND_FRAMEWORK NEVER)
-set(Python_FIND_VIRTUALENV STANDARD)
-if(WIN32)
-    set(Python_EXECUTABLE "${_py_root}/tools/python3/python.exe")
-else()
-    file(GLOB _py_exes "${_py_root}/tools/python3/python3*")
-    if(_py_exes)
-        list(GET _py_exes 0 Python_EXECUTABLE)
+if(NOT SETSQUARE_ANY_PYTHON)
+    set(Python_ROOT_DIR "${_py_root}")
+    set(Python_FIND_STRATEGY LOCATION)
+    set(Python_FIND_REGISTRY NEVER)
+    set(Python_FIND_FRAMEWORK NEVER)
+    set(Python_FIND_VIRTUALENV STANDARD)
+    if(WIN32)
+        set(Python_EXECUTABLE "${_py_root}/tools/python3/python.exe")
+    else()
+        file(GLOB _py_exes "${_py_root}/tools/python3/python3*")
+        if(_py_exes)
+            list(GET _py_exes 0 Python_EXECUTABLE)
+        endif()
     endif()
 endif()
 find_package(Python 3.14 EXACT REQUIRED COMPONENTS Interpreter Development.Embed)
-if(NOT Python_LIBRARY_RELEASE MATCHES "vcpkg_installed" AND NOT Python_LIBRARIES MATCHES "vcpkg_installed")
-    message(FATAL_ERROR "Found a Python that isn't vcpkg's: ${Python_LIBRARIES}")
+if(NOT SETSQUARE_ANY_PYTHON AND NOT Python_LIBRARY_RELEASE MATCHES "vcpkg_installed"
+   AND NOT Python_LIBRARIES MATCHES "vcpkg_installed")
+    message(FATAL_ERROR "Found a Python that isn't vcpkg's: ${Python_LIBRARIES}\n"
+                        "(-DSETSQUARE_ANY_PYTHON=ON embeds it anyway, its standard library bundled)")
 endif()
 message(STATUS "Bundled Python ${Python_VERSION}: ${Python_LIBRARIES}")
 set(PYBIND11_FINDPYTHON ON)  # pybind11: use the Python found above
@@ -56,7 +63,19 @@ set(_py_excludes
     PATTERN "ensurepip" EXCLUDE
     PATTERN "site-packages" EXCLUDE
 )
-if(WIN32)
+if(SETSQUARE_ANY_PYTHON)
+    # The found Python's own standard library (Python_STDLIB), in the layout PYTHONHOME expects.
+    if(WIN32)
+        file(COPY "${Python_STDLIB}/" DESTINATION "${_py_out}/Lib" ${_py_excludes})
+        get_filename_component(_py_home "${Python_STDLIB}" DIRECTORY)
+        if(EXISTS "${_py_home}/DLLs")
+            file(COPY "${_py_home}/DLLs/" DESTINATION "${_py_out}/DLLs")
+        endif()
+    else()
+        get_filename_component(_py_ver "${Python_STDLIB}" NAME)
+        file(COPY "${Python_STDLIB}/" DESTINATION "${_py_out}/lib/${_py_ver}" ${_py_excludes})
+    endif()
+elseif(WIN32)
     # Windows layout: <home>/Lib (pure Python) and <home>/DLLs (extension modules).
     set(_py_lib "${_py_root}/tools/python3/Lib")
     set(_py_dlls "${_py_root}/tools/python3/DLLs")

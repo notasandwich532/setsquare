@@ -75,7 +75,7 @@ Every tool, with what its settings do, is described in [docs/features.md](docs/f
 See [docs/scripting.md](docs/scripting.md) for the API.
 
 ## Building from source
-Setsquare is C++20 with Qt 6, built with CMake and vcpkg (presets in `CMakePresets.json`). It's made for Windows; it can be compiled for Linux too, but it isn't built or tested there, so it may need small fixes.
+Setsquare is C++20 with Qt 6, built with CMake and vcpkg (presets in `CMakePresets.json`). It's made for Windows; it can be compiled for Linux too, but it isn't built or tested there, so it may need small fixes. The Python it embeds is vcpkg's; to use another Python 3.14 (conda, a CI image), configure with `-DSETSQUARE_ANY_PYTHON=ON`.
 
 ## Credits
 Setsquare was developed with [Claude](https://www.anthropic.com/claude), Anthropic's AI model, working in [Claude Code](https://www.anthropic.com/claude-code). The design, the decisions and the testing in use are the author's; Claude wrote all of the code, to that direction.
