@@ -159,6 +159,7 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
     m_pages->setToolTip(tr("Click a page to show it; double-click (or F2) to rename it. Each page is a drawing of "
                            "its own; the parameters are shared by all of them."));
     pagesLayout->addWidget(m_pages);
+    m_pagesBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);  // (as tall as its pages: the tree takes the rest)
     layout->addWidget(m_pagesBox);
     connect(m_pages, &QListWidget::currentRowChanged, this, [this](int row) {
         if (m_fillingPages || row < 0 || row == m_doc.currentPage()) {
@@ -204,7 +205,7 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
     bar->addStretch();
     bar->addWidget(add);
     layout->addLayout(bar);
-    layout->addWidget(m_tree);
+    layout->addWidget(m_tree, 1);  // (all the height left over)
 
     m_tree->setObjectName(QStringLiteral("browser"));
     m_tree->setColumnCount(3);
@@ -723,8 +724,12 @@ void BrowserPanel::rebuildPages()
     m_pages->setCurrentRow(m_doc.currentPage());
     m_pagesBox->setVisible(m_doc.pageCount() > 1);
     // As tall as its pages (up to six; then it scrolls).
-    const int rows = std::clamp(m_doc.pageCount(), 1, 6);
-    m_pages->setFixedHeight(rows * m_pages->sizeHintForRow(0) + 2 * m_pages->frameWidth() + 2);
+    int height = 2 * m_pages->frameWidth() + 2;
+    for (int i = 0; i < std::min(m_pages->count(), 6); ++i) {
+        height += std::max(m_pages->sizeHintForRow(i), m_pages->fontMetrics().height() + 4);
+    }
+    m_pages->setFixedHeight(height);
+    m_pagesBox->updateGeometry();
     m_fillingPages = false;
 }
 

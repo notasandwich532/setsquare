@@ -149,6 +149,12 @@ TEST_CASE("Pages in the browser: listed, shown by clicking, renamed, added and d
     browser.addPage();
     REQUIRE(pages->count() == 2);
     CHECK(!box->isHidden());
+    QCoreApplication::processEvents();
+    // (The layers' tree takes the height left over: the pages' list is only as tall as its pages.)
+    auto* tree = browser.findChild<QWidget*>("browser");
+    REQUIRE(tree != nullptr);
+    CHECK(tree->height() > browser.height() / 2);
+    CHECK(box->height() < browser.height() / 4);
     CHECK(doc.currentPage() == 1);
     CHECK(pages->currentRow() == 1);
     CHECK(view.selection().empty());  // (what was picked was on the other page)
