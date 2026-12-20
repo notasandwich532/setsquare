@@ -539,6 +539,24 @@ struct DrawnDimension
     Id sublayer = kNoId;
 };
 
+// What a plugin made (see the app's Plugins.h): the items, and the values it was run with, so it
+// can be run again (with other values, or when a parameter they use changes) and replace them.
+struct GeneratedInput
+{
+    std::string name;
+    std::string value;       // as entered: a number, true/false, or text
+    std::string expression;  // a number given as a sum or using parameters (else empty)
+    bool operator==(const GeneratedInput&) const = default;
+};
+struct Generated
+{
+    Id id = kNoId;
+    std::string plugin;  // its file
+    std::string name;    // as it calls itself (its header's name)
+    std::vector<GeneratedInput> inputs;
+    std::vector<Id> items;  // (any kind: geometry, constraints, texts, fills, annotations)
+};
+
 // ---------------------------------------------------------------------------------------------
 // Sketch: owns geometry and constraints. Solving lives in Solver.
 // ---------------------------------------------------------------------------------------------
@@ -650,6 +668,15 @@ public:
     // How many places after the point drawn dimensions show unless they say (0 to 6).
     int dimensionDecimals() const { return m_dimensionDecimals; }
     void setDimensionDecimals(int places);
+
+    // --- what plugins made (see Generated) ---
+    const std::map<Id, Generated>& generated() const { return m_generated; }
+    Id addGenerated(Generated generated);       // .id ignored
+    void setGenerated(const Generated& generated);  // replaces one (by id); with no items left: gone
+    void insertGenerated(const Generated& generated);  // with its id (loading)
+    void eraseGenerated(Id id) { m_generated.erase(id); }
+    // The one an item was made by (kNoId: none).
+    Id generatedOf(Id item) const;
 
     // --- which page of its file this is (see the app's Document; 0: the only one) ---
     // Parameters are shared by a file's pages; a driven one is measured on one of them
@@ -846,6 +873,7 @@ private:
     std::map<Id, Text> m_texts;
     std::map<Id, Image> m_images;
     std::map<Id, DrawnDimension> m_drawnDimensions;
+    std::map<Id, Generated> m_generated;
     int m_dimensionDecimals = 2;
     Id m_pageId = 0;
     std::vector<Parameter> m_parameters;

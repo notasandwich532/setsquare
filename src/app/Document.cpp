@@ -545,11 +545,24 @@ bool Document::setParameter(const QString& name, const QString& expression, QStr
             return fail(tr("On %1, the drawing can't be solved like that").arg(pageName(i)));
         }
     }
-    if (!commitChecked(std::move(working), error, {}, core::parameters::usersOf(m_sketch, n).dimensions)) {
-        return false;
+    // What plugins made with it: run again, in the same undo step.
+    const std::vector<core::Id> rerun = m_rerun ? core::parameters::usersOf(m_sketch, n).generated : std::vector<core::Id>{};
+    if (!rerun.empty()) {
+        beginTransaction();
     }
-    record(QStringLiteral("s.parameter(%1, %2)").arg(pyString(QString::fromStdString(n)), pyString(QString::fromStdString(text))));
-    return true;
+    const bool done = commitChecked(std::move(working), error, {}, core::parameters::usersOf(m_sketch, n).dimensions);
+    if (done) {
+        record(QStringLiteral("s.parameter(%1, %2)").arg(pyString(QString::fromStdString(n)), pyString(QString::fromStdString(text))));
+        for (core::Id g : rerun) {
+            if (m_sketch.generated().contains(g)) {
+                m_rerun(g);
+            }
+        }
+    }
+    if (!rerun.empty()) {
+        endTransaction();
+    }
+    return done;
 }
 
 bool Document::renameParameter(const QString& from, const QString& to, QString* error)
@@ -616,6 +629,9 @@ bool Document::deleteParameter(const QString& name, QString* error)
         }
         for (core::Id t : users.texts) {
             uses << Editor::name(m_sketch, t);
+        }
+        for (core::Id g : users.generated) {
+            uses << QString::fromStdString(m_sketch.generated().at(g).name);
         }
         return fail(tr("%1 is used by %2: change those first").arg(QString::fromStdString(was), uses.join(QStringLiteral(", "))));
     }
@@ -1329,6 +1345,17 @@ void Document::record(const QString& python)
     m_history << python;
     if (m_silence == 0) {
         emit recorded(python);
+    }
+}
+
+void Document::collapseHistory(qsizetype from, const QString& line)
+{
+    if (from < 0 || from > m_history.size()) {
+        return;
+    }
+    m_history.erase(m_history.begin() + from, m_history.end());
+    if (!line.isEmpty()) {
+        record(line);
     }
 }
 

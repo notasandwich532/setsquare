@@ -36,6 +36,7 @@ struct AskField
     Kind kind = Kind::Number;
     QVariant value;  // what it starts as; what was entered when the form's accepted
     QStringList choices;
+    QString expression;  // a Number's, given as a sum or using parameters (else empty)
 };
 
 // UI hooks for `setsquare.app`; absent when running headless.
@@ -76,6 +77,22 @@ struct RunResult
 
 // Runs a .py file with `setsquare`, `doc`, `s` and `app` predefined, as one undo step.
 RunResult runFile(const QString& path, const QStringList& argv = {});
+
+// Runs a plugin (a script with a header: see the app's Plugins.h) as runFile does, keeping what it
+// made, with its answers to app.ask, as a generated feature of the sketch (core::Generated), all
+// one undo step. `replacing`: a feature to run again (its form starts from its answers; what it
+// made is replaced, if it makes anything). `silent`: without the form, its answers as they were
+// (sums and parameters worked out again).
+struct PluginOptions
+{
+    core::Id replacing = core::kNoId;
+    bool silent = false;
+    // Recorded in the history as doc.run_plugin(...) (its own commands left out). Off: nothing
+    // recorded (run again because a parameter changed: replaying that change does it again).
+    bool record = true;
+    std::vector<core::GeneratedInput> values;  // answers to use (over a replaced one's), by field name
+};
+RunResult runPlugin(const QString& path, const PluginOptions& options = {});
 
 // Runs source code the same way (name is used in tracebacks).
 RunResult runSource(const QString& source, const QString& name = QStringLiteral("<script>"));

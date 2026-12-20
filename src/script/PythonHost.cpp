@@ -5,6 +5,7 @@
 // file from a static library.
 
 #include "PythonHost.h"
+#include "Plugins.h"
 
 #include "Document.h"
 #include "Editor.h"
@@ -54,6 +55,16 @@ namespace
 {
 Document* g_doc = nullptr;
 UiHooks g_ui;
+// A plugin being run (runPlugin): its answers to app.ask to start from (or use, silently), and
+// those it gave.
+struct PluginRun
+{
+    std::vector<core::GeneratedInput> preset;
+    bool silent = false;
+    std::vector<AskField> asked;
+    bool askedAny = false;
+};
+PluginRun* g_run = nullptr;
 std::function<void(const QString&, bool)> g_output;
 bool g_initialised = false;
 
@@ -3405,6 +3416,38 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "the new entities.")
 
         // status
+        .def_property_readonly("generated", [](const SketchH&) {
+            py::list out;
+            for (const auto& [id, g] : sketch().generated()) {
+                py::dict inputs;
+                for (const core::GeneratedInput& in : g.inputs) {
+                    inputs[in.name.c_str()] = in.expression.empty() ? in.value : in.expression;
+                }
+                std::vector<Id> items;
+                for (Id i : g.items) {
+                    if (isItem(i)) {
+                        items.push_back(i);
+                    }
+                }
+                py::dict d;
+                d["id"] = id;
+                d["name"] = g.name;
+                d["plugin"] = g.plugin;
+                d["inputs"] = inputs;
+                d["items"] = wrapAll(items);
+                out.append(d);
+            }
+            return out;
+        }, "What plugins made: each a dict of id, name, plugin (its file), inputs (its answers; a sum or "
+           "parameters as written) and items. doc.run_plugin(plugin, values=..., replacing=id) runs one again.")
+        .def("make_plain", [](const SketchH&, py::handle feature) {
+            const Id id = py::isinstance<py::int_>(feature) ? feature.cast<Id>() : py::cast<py::dict>(feature)["id"].cast<Id>();
+            if (!sketch().generated().contains(id)) {
+                throw py::value_error("there's no generated feature " + std::to_string(id));
+            }
+            Call call;
+            call.target().modify(QStringLiteral("Make plain"), [&](core::Sketch& s) { s.eraseGenerated(id); });
+        }, py::arg("feature"), "Forget that a plugin made it: its items stay, as ordinary geometry.")
         .def("unconstrained", [](const SketchH&) {
             std::vector<Id> ids;
             const core::SolveResult& r = doc().solveResult();
@@ -3504,6 +3547,45 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         }, py::arg("path"),
            "A .setsq file's pages as new pages after the one shown (the first shown). Its parameters join the "
            "drawing's; those it shares by name are the drawing's.")
+        .def("run_plugin", [](const DocumentH&, const std::string& path, py::object values, py::object replacing) {
+            script::PluginOptions o;
+            if (!replacing.is_none()) {
+                o.replacing = py::isinstance<py::int_>(replacing) ? replacing.cast<Id>() : py::cast<py::dict>(replacing)["id"].cast<Id>();
+                if (!sketch().generated().contains(o.replacing)) {
+                    throw py::value_error("there's no generated feature " + std::to_string(o.replacing));
+                }
+            }
+            if (!values.is_none()) {
+                o.silent = true;  // (its answers given: no form)
+                for (const auto& [k, v] : values.cast<py::dict>()) {
+                    core::GeneratedInput in;
+                    in.name = k.cast<std::string>();
+                    if (py::isinstance<py::bool_>(v)) {
+                        in.value = v.cast<bool>() ? "true" : "false";
+                    }
+                    else if (py::isinstance<py::str>(v)) {
+                        in.value = v.cast<std::string>();
+                        in.expression = in.value;  // (a number field: a sum or parameters, followed)
+                    }
+                    else {
+                        in.value = py::str(v).cast<std::string>();
+                    }
+                    o.values.push_back(std::move(in));
+                }
+            }
+            const QString file = QString::fromStdString(path);
+            if (!QFileInfo(file).isFile()) {
+                throw py::value_error("no plugin at " + path);
+            }
+            const script::RunResult r = script::runPlugin(file, o);
+            if (!r.ok) {
+                throw py::value_error("the plugin " + path + " failed (see its output)");
+            }
+        }, py::arg("path"), py::arg("values") = py::none(), py::arg("replacing") = py::none(),
+           "Run a plugin: what it makes is kept as a generated feature (s.generated), to run again. values: its "
+           "answers to app.ask by field name (no form then; a string for a number field is a sum or uses parameters, "
+           "and is followed). replacing: a generated feature (or its id) to run again, its answers the start: what "
+           "it made is replaced.")
         .def("undo", [](const DocumentH&) {
             if (doc().inTransaction()) {
                 throw std::runtime_error("can't undo while a script or transaction is running");
@@ -3802,8 +3884,44 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                     f.value = it->second;
                 }
             }
-            // With a window: the form (None if it's cancelled). Without (setsquare-cli): the defaults.
-            if (g_ui.ask) {
+            // Run again (a plugin's feature): its answers as they were, sums and parameters worked
+            // out again.
+            if (g_run) {
+                for (script::AskField& f : asked) {
+                    const auto it = std::ranges::find_if(g_run->preset, [&](const core::GeneratedInput& in) {
+                        return in.name == f.name.toStdString();
+                    });
+                    if (it == g_run->preset.end()) {
+                        continue;
+                    }
+                    const QString value = QString::fromStdString(it->value);
+                    switch (f.kind) {
+                        case script::AskField::Kind::Number:
+                            f.value = value.toDouble();
+                            if (!it->expression.empty()) {
+                                f.expression = QString::fromStdString(it->expression);
+                                try {
+                                    f.value = core::parameters::valueOf(sketch(), it->expression);
+                                }
+                                catch (const core::SketchError&) {
+                                    // (as it was)
+                                }
+                            }
+                            break;
+                        case script::AskField::Kind::Whole: f.value = value.toInt(); break;
+                        case script::AskField::Kind::Check: f.value = value == QStringLiteral("true"); break;
+                        case script::AskField::Kind::Choice:
+                            if (f.choices.contains(value)) {
+                                f.value = value;
+                            }
+                            break;
+                        default: f.value = value; break;
+                    }
+                }
+            }
+            // With a window: the form (None if it's cancelled). Without (setsquare-cli), or run
+            // again silently: as they are.
+            if (g_ui.ask && !(g_run && g_run->silent)) {
                 const QString about = description.is_none() ? QString() : QString::fromStdString(description.cast<std::string>());
                 if (!g_ui.ask(QString::fromStdString(title), about, asked)) {
                     return py::none();
@@ -3811,6 +3929,10 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 for (const script::AskField& f : asked) {
                     last[f.name] = f.value;
                 }
+            }
+            if (g_run) {  // (kept with what the plugin makes)
+                g_run->asked = asked;
+                g_run->askedAny = true;
             }
             py::dict out;
             for (const script::AskField& f : asked) {
@@ -4103,6 +4225,19 @@ bool isInitialised()
 void setDocument(Document* document)
 {
     g_doc = document;
+    if (document) {
+        // What a plugin made, run again (silently) when a parameter its answers use changes.
+        document->setRerun([document](core::Id g) {
+            if (!document->sketch().generated().contains(g)) {
+                return;
+            }
+            PluginOptions o;
+            o.replacing = g;
+            o.silent = true;
+            o.record = false;
+            runPlugin(QString::fromStdString(document->sketch().generated().at(g).plugin), o);
+        });
+    }
 }
 
 Document* document()
@@ -4128,6 +4263,156 @@ RunResult runFile(const QString& path, const QStringList& argv)
             args.append(a.toStdString());
         }
         return g_objects->helpers.attr("run_file")(path.toStdString(), args).cast<int>();
+    });
+}
+
+namespace
+{
+// Everything in a sketch, by id (what a plugin made is what wasn't there before).
+std::set<Id> allItems(const core::Sketch& s)
+{
+    std::set<Id> out;
+    for (const auto& [id, e] : s.entities()) {
+        out.insert(id);
+    }
+    for (const auto& [id, c] : s.constraints()) {
+        out.insert(id);
+    }
+    for (const auto& [id, t] : s.texts()) {
+        out.insert(id);
+    }
+    for (const auto& [id, f] : s.fills()) {
+        out.insert(id);
+    }
+    for (const auto& [id, d] : s.drawnDimensions()) {
+        out.insert(id);
+    }
+    for (const auto& [id, im] : s.images()) {
+        out.insert(id);
+    }
+    return out;
+}
+
+QString pyQuoted(const QString& s)
+{
+    QString out = s;
+    out.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('"'), QStringLiteral("\\\""));
+    return QLatin1Char('"') + out + QLatin1Char('"');
+}
+
+std::string inputText(const AskField& f)
+{
+    switch (f.kind) {
+        case AskField::Kind::Check: return f.value.toBool() ? "true" : "false";
+        case AskField::Kind::Number: return QString::number(f.value.toDouble(), 'g', 15).toStdString();
+        case AskField::Kind::Whole: return std::to_string(f.value.toInt());
+        default: return f.value.toString().toStdString();
+    }
+}
+}  // namespace
+
+RunResult runPlugin(const QString& path, const PluginOptions& options)
+{
+    if (!g_doc) {
+        return runFile(path);
+    }
+    PluginRun run;
+    run.silent = options.silent;
+    core::Id replacing = options.replacing;
+    const core::Sketch& now = g_doc->sketch();
+    if (replacing != kNoId && now.generated().contains(replacing)) {
+        run.preset = now.generated().at(replacing).inputs;
+    }
+    else {
+        replacing = kNoId;
+    }
+    for (const core::GeneratedInput& v : options.values) {  // (given: over what it was run with)
+        const auto it = std::ranges::find_if(run.preset, [&](const core::GeneratedInput& p) { return p.name == v.name; });
+        if (it != run.preset.end()) {
+            *it = v;
+        }
+        else {
+            run.preset.push_back(v);
+        }
+    }
+    return inTransaction(true, [&] {
+        const std::set<Id> had = allItems(g_doc->sketch());
+        const qsizetype historyFrom = g_doc->history().size();
+        g_run = &run;
+        int code = 1;
+        try {
+            code = g_objects->helpers.attr("run_file")(path.toStdString(), py::list()).cast<int>();
+        }
+        catch (...) {
+            g_run = nullptr;
+            throw;
+        }
+        g_run = nullptr;
+        std::vector<Id> made;
+        for (Id id : allItems(g_doc->sketch())) {
+            if (!had.contains(id)) {
+                made.push_back(id);
+            }
+        }
+        if (code != 0 || made.empty()) {
+            if (code == 0) {
+                g_doc->collapseHistory(historyFrom, {});  // (cancelled: nothing to keep)
+            }
+            return code;  // (failed, cancelled or made nothing: what was there stays)
+        }
+        core::Generated g;
+        g.plugin = path.toStdString();
+        g.name = plugins::read(path).name.toStdString();
+        g.items = made;
+        if (run.askedAny) {
+            for (const AskField& f : run.asked) {
+                g.inputs.push_back({f.name.toStdString(), inputText(f), f.expression.toStdString()});
+            }
+        }
+        else {
+            g.inputs = run.preset;
+        }
+        if (replacing != kNoId) {
+            // What it made before: gone (what still is: curves take their points with them).
+            const std::vector<Id> old = g_doc->sketch().generated().at(replacing).items;
+            g_doc->edit(QStringLiteral("Plugin"), [&](Editor& ed) {
+                for (Id id : old) {
+                    const core::Sketch& s = ed.sketch();
+                    const bool there = s.hasEntity(id) || s.hasConstraint(id) || s.hasText(id) || s.hasFill(id)
+                        || s.hasDrawnDimension(id) || s.hasImage(id);
+                    if (there && std::ranges::find(made, id) == made.end()) {
+                        ed.remove(id);
+                    }
+                }
+            });
+            g.id = replacing;
+            g_doc->modify(QStringLiteral("Plugin"), [&](core::Sketch& s) { s.setGenerated(g); });
+        }
+        else {
+            g_doc->modify(QStringLiteral("Plugin"), [&](core::Sketch& s) { s.addGenerated(g); });
+        }
+        // In the history: this run, as one call (its own commands would make it without the link).
+        QString line;
+        if (options.record) {
+            QStringList values;
+            for (const AskField& f : run.asked) {
+                QString v;
+                switch (f.kind) {
+                    case AskField::Kind::Check: v = f.value.toBool() ? QStringLiteral("True") : QStringLiteral("False"); break;
+                    case AskField::Kind::Whole: v = QString::number(f.value.toInt()); break;
+                    case AskField::Kind::Number:
+                        v = f.expression.isEmpty() ? QString::number(f.value.toDouble(), 'g', 15) : pyQuoted(f.expression);
+                        break;
+                    default: v = pyQuoted(f.value.toString()); break;
+                }
+                values << QStringLiteral("%1: %2").arg(pyQuoted(f.name), v);
+            }
+            line = QStringLiteral("doc.run_plugin(%1%2%3)")
+                       .arg(pyQuoted(path), values.isEmpty() ? QString() : QStringLiteral(", values={%1}").arg(values.join(QStringLiteral(", "))),
+                            replacing != kNoId ? QStringLiteral(", replacing=%1").arg(replacing) : QString());
+        }
+        g_doc->collapseHistory(historyFrom, line);
+        return code;
     });
 }
 

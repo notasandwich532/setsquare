@@ -622,6 +622,12 @@ Everything the app does can be done from Python. See [scripting.md](scripting.md
   `description`, the `menu` to list it in (a submenu of Macros), `version`, `icon`, and `toolbar: yes`
   for a button on the Plugins toolbar. It can ask for its values in a form (`app.ask`). Things like
   gears and cams are meant to be plugins, with the app as their engine.
+- What a plugin makes stays **its**: right-click any of it for **Edit <name>...** (its form again,
+  starting from what it was made with; what it made is replaced), **Run Again**, or **Make Plain**
+  (keep it as ordinary geometry). A number typed into its form as a parameter or a sum (`n`,
+  `m * 2`) is followed: change the parameter and the plugin runs again by itself, in the same undo
+  step. (Constraints from your own geometry onto what it made are lost when it's replaced: let
+  the plugin take where it goes as one of its values.)
 - `setsquare-cli script.py` runs scripts without the window, for batch jobs.
 
 ---

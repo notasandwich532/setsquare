@@ -1,6 +1,7 @@
 #include "NumberInput.h"
 #include "SketchView.h"
 
+#include "PythonHost.h"
 #include <core/Annotations.h>
 #include <core/Parameters.h>
 #include <core/Curves.h>
@@ -28,6 +29,8 @@
 #include "tools/TransformTools.h"
 
 #include <QDoubleSpinBox>
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -2131,6 +2134,40 @@ void SketchView::showDimensionMenu(core::Id id, QPoint at)
     }
 }
 
+void SketchView::showGeneratedMenu(core::Id id, QPoint at)
+{
+    const core::Generated g = m_doc.sketch().generated().at(id);
+    const QString name = QString::fromStdString(g.name);
+    const QString plugin = QString::fromStdString(g.plugin);
+    QMenu menu(this);
+    menu.setObjectName(QStringLiteral("generatedMenu"));
+    QAction* edit = menu.addAction(tr("Edit %1...").arg(name));
+    edit->setToolTip(tr("Run %1 again, its form starting from what it was made with; what it made is replaced").arg(name));
+    QAction* again = menu.addAction(tr("Run Again"));
+    menu.addSeparator();
+    QAction* plain = menu.addAction(tr("Make Plain"));
+    plain->setToolTip(tr("Keep what %1 made as ordinary geometry, no longer its").arg(name));
+    QAction* chosen = menu.exec(at);
+    if (!chosen || !m_doc.sketch().generated().contains(id)) {
+        return;
+    }
+    if (chosen == plain) {
+        m_doc.modify(tr("Make plain"), [&](core::Sketch& s) { s.eraseGenerated(id); });
+        return;
+    }
+    if (!QFileInfo(plugin).isFile()) {
+        emit message(tr("Can't run %1 again: its plugin isn't at %2").arg(name, QDir::toNativeSeparators(plugin)));
+        return;
+    }
+    script::PluginOptions o;
+    o.replacing = id;
+    o.silent = chosen == again;
+    const script::RunResult r = script::runPlugin(plugin, o);
+    if (!r.ok) {
+        emit message(tr("%1 failed: see the script console").arg(name));
+    }
+}
+
 QString SketchView::suggestedParameterName(core::Id id) const
 {
     const core::Sketch& s = m_doc.sketch();
@@ -2978,8 +3015,18 @@ void SketchView::mousePressEvent(QMouseEvent* event)
         if (!m_tool->cancel()) {
             const core::Id hit = m_presentation ? core::kNoId : pickAt(event->position(), true);
             const core::Sketch& s = m_doc.sketch();
+            // (what a plugin made: the geometry or a text there)
+            core::Id made = core::kNoId;
+            if (!m_presentation) {
+                const core::Id item = pickAt(event->position(), false);
+                const core::Id text = textAt(event->position());
+                made = s.generatedOf(item != core::kNoId ? item : text);
+            }
             if (hit != core::kNoId && s.hasConstraint(hit) && core::isDimension(s.constraint(hit).type)) {
                 showDimensionMenu(hit, event->globalPosition().toPoint());
+            }
+            else if (made != core::kNoId) {
+                showGeneratedMenu(made, event->globalPosition().toPoint());
             }
             else {
                 emit recentToolsRequested(event->globalPosition().toPoint());

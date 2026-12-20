@@ -1,0 +1,72 @@
+# Plugins whose geometry is kept as a generated feature: run again with other values, or when a
+# parameter they use changes; saved; made plain.
+import os, tempfile
+
+folder = tempfile.mkdtemp()
+plugin = os.path.join(folder, "ring.py")
+with open(plugin, "w") as f:
+    f.write("# name: Ring\n"
+            "# menu: Test\n"
+            "v = app.ask('Ring', radius=5.0, count=1, label='R')\n"
+            "if v is not None:\n"
+            "    for i in range(v['count']):\n"
+            "        s.circle((i * 30, 0), v['radius'] + i)\n")
+
+def circles():
+    return sorted(round(c.radius, 6) for c in s.circles)
+
+# Run with its answers given: what it made is one generated feature.
+doc.run_plugin(plugin, values={"radius": 4.0, "count": 2})
+assert circles() == [4, 5], circles()
+g = s.generated
+assert len(g) == 1 and g[0]["name"] == "Ring" and g[0]["inputs"]["count"] == "2", g
+assert len(g[0]["items"]) >= 2
+assert doc.history[-1].startswith("doc.run_plugin(") and "replacing" not in doc.history[-1], doc.history[-1]
+
+# Run again with another value: what it made replaced, the rest as they were.
+doc.run_plugin(plugin, values={"count": 3}, replacing=g[0]["id"])
+assert circles() == [4, 5, 6], circles()
+assert len(s.generated) == 1
+
+# A number given as a parameter: followed (run again when it changes).
+s.parameter("r", 10)
+doc.run_plugin(plugin, values={"radius": "r / 2"}, replacing=s.generated[0]["id"])
+assert circles() == [5, 6, 7], circles()
+s.parameter("r", 20)
+assert circles() == [10, 11, 12], circles()
+try:
+    s.delete_parameter("r")
+    raise AssertionError("r is used by the Ring")
+except ValueError as e:
+    assert "Ring" in str(e), e
+s.rename_parameter("r", "size")
+assert s.generated[0]["inputs"]["radius"] == "size / 2"
+s.parameter("size", 2)
+assert circles() == [1, 2, 3], circles()
+
+# Saved and opened: still generated, still following.
+path = os.path.join(folder, "rings.setsq")
+doc.save(path)
+doc.open(path)
+assert len(s.generated) == 1 and s.generated[0]["inputs"]["radius"] == "size / 2"
+s.parameter("size", 6)
+assert circles() == [3, 4, 5], circles()
+
+# The history: each run one call (none for the runs a parameter change made), so replaying it makes
+# them again, still generated and following.
+lines = [l for l in doc.history if l.startswith("doc.run_plugin(")]
+assert len(lines) == 3, doc.history
+history = list(doc.history)
+doc.new()
+for line in history:
+    exec(line, {"doc": doc, "s": s, "app": app})
+assert len(s.generated) == 1 and circles() == [3, 4, 5], (circles(), s.generated)
+s.parameter("size", 4)
+assert circles() == [2, 3, 4], circles()
+
+# Made plain: the circles stay, no longer followed.
+s.make_plain(s.generated[0])
+assert s.generated == []
+s.parameter("size", 8)
+assert circles() == [2, 3, 4], circles()
+print("ok")

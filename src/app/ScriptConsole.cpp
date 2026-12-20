@@ -1,5 +1,7 @@
 #include "ScriptConsole.h"
 
+#include "Plugins.h"
+
 #include "Document.h"
 #include "PythonHost.h"
 #include "Theme.h"
@@ -139,7 +141,8 @@ void ScriptConsole::runFile(const QString& path)
         return;
     }
     append(tr("# running %1\n").arg(QFileInfo(path).fileName()), kInfoColor);
-    const script::RunResult r = script::runFile(path);
+    // A plugin (a script with a header): what it makes is kept as one, to run again.
+    const script::RunResult r = plugins::read(path).hasHeader ? script::runPlugin(path) : script::runFile(path);
     append(r.ok ? tr("# done\n") : tr("# failed (exit code %1)\n").arg(r.exitCode), r.ok ? kInfoColor : kErrorColor);
 }
 

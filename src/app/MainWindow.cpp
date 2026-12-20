@@ -499,6 +499,9 @@ bool askForm(QWidget* parent, const QString& title, const QString& description, 
                 box->setRange(-1e9, 1e9);
                 box->setDecimals(4);
                 box->setValue(f.value.toDouble());
+                if (!f.expression.isEmpty()) {
+                    box->setExpression(f.expression);  // (a sum or parameters: shown to change)
+                }
                 input = box;
                 break;
             }
@@ -538,7 +541,10 @@ bool askForm(QWidget* parent, const QString& title, const QString& description, 
     for (size_t i = 0; i < fields.size(); ++i) {
         script::AskField& f = fields[i];
         switch (f.kind) {
-            case script::AskField::Kind::Number: f.value = static_cast<QDoubleSpinBox*>(inputs[i])->value(); break;
+            case script::AskField::Kind::Number:
+                f.value = static_cast<QDoubleSpinBox*>(inputs[i])->value();
+                f.expression = static_cast<ExpressionSpinBox*>(inputs[i])->expression();  // (followed when re-run)
+                break;
             case script::AskField::Kind::Whole: f.value = static_cast<QSpinBox*>(inputs[i])->value(); break;
             case script::AskField::Kind::Check: f.value = static_cast<QCheckBox*>(inputs[i])->isChecked(); break;
             case script::AskField::Kind::Text: f.value = static_cast<QLineEdit*>(inputs[i])->text(); break;

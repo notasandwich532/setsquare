@@ -638,6 +638,33 @@ json docOf(const Sketch& sketch, const std::vector<std::string>* history, int re
     if (sketch.dimensionDecimals() != 2) {
         doc["dimension_decimals"] = sketch.dimensionDecimals();
     }
+    // What plugins made: the items still there (none left: not saved).
+    json generated = json::array();
+    for (const auto& [id, g] : sketch.generated()) {
+        std::vector<Id> items;
+        for (Id item : g.items) {
+            if (sketch.hasEntity(item) || sketch.hasConstraint(item) || sketch.hasText(item) || sketch.hasFill(item)
+                || sketch.hasDrawnDimension(item) || sketch.hasImage(item)) {
+                items.push_back(item);
+            }
+        }
+        if (items.empty()) {
+            continue;
+        }
+        json inputs = json::array();
+        for (const GeneratedInput& in : g.inputs) {
+            json j{{"name", in.name}, {"value", in.value}};
+            if (!in.expression.empty()) {
+                j["expression"] = in.expression;
+            }
+            inputs.push_back(std::move(j));
+        }
+        generated.push_back({{"id", id}, {"plugin", g.plugin}, {"name", g.name}, {"inputs", std::move(inputs)},
+                             {"items", items}});
+    }
+    if (!generated.empty()) {
+        doc["generated"] = std::move(generated);
+    }
     if (sketch.pageId() != 0) {
         doc["page_id"] = sketch.pageId();
     }
@@ -931,6 +958,18 @@ Sketch sketchOf(const json& doc, std::vector<std::string>* history, int* recorde
         }
         sketch.setDimensionDecimals(doc.value("dimension_decimals", 2));
         sketch.setPageId(doc.value("page_id", Id{0}));
+        for (const json& j : doc.value("generated", json::array())) {
+            Generated g;
+            g.id = j.at("id").get<Id>();
+            g.plugin = j.value("plugin", std::string());
+            g.name = j.value("name", std::string());
+            for (const json& in : j.value("inputs", json::array())) {
+                g.inputs.push_back({in.value("name", std::string()), in.value("value", std::string()),
+                                    in.value("expression", std::string())});
+            }
+            g.items = j.value("items", std::vector<Id>{});
+            sketch.insertGenerated(g);
+        }
         for (const json& j : doc.value("drawn_dimensions", json::array())) {
             DrawnDimension d;
             d.id = j.at("id").get<Id>();

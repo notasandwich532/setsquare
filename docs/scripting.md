@@ -48,6 +48,18 @@ if v is not None:
 ```
 A script without a header is a plain macro, listed by its file's name.
 
+What a plugin makes is kept as a **generated feature**, with its answers, to run again:
+
+```python
+doc.run_plugin(path, values={"module": 1.5, "teeth": "n"})   # answers given: no form; a string for a
+                                                               # number field is followed (a parameter)
+s.generated                  # [{"id", "name", "plugin", "inputs", "items"}, ...]
+doc.run_plugin(path, values={"teeth": 30}, replacing=s.generated[0])   # run again; what it made replaced
+s.make_plain(s.generated[0]) # its items kept as ordinary geometry
+```
+A run is recorded in the history as one `doc.run_plugin(...)` call (its own commands left out), so
+replaying the history makes it again, still a generated feature.
+
 ## The recorder
 
 With *Record UI actions* ticked, the console shows each action as Python while you work:

@@ -1,5 +1,6 @@
 // Main window behaviour: the right-click recent-tools menu.
 
+#include "Document.h"
 #include "MainWindow.h"
 #include "PythonHost.h"
 #include "SketchView.h"
@@ -12,6 +13,9 @@
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
+#include <QCoreApplication>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QDir>
 #include <QPainter>
@@ -233,4 +237,63 @@ TEST_CASE("A script's form (app.ask): its fields shown, what's typed comes back"
         "assert v == {'module': 1.5, 'teeth': 24, 'profile': 'stub'}, v"));
     INFO(r.error.toStdString());
     CHECK(r.ok);
+}
+
+TEST_CASE("What a plugin made: right-click, Edit: its form again, from what it was made with; replaced", "[mainwindow][plugins]")
+{
+    QTemporaryDir dir;
+    const QString plugin = dir.filePath("ring.py");
+    {
+        QFile f(plugin);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write("# name: Ring\n"
+                "v = app.ask('Ring', radius=5.0)\n"
+                "if v is not None:\n"
+                "    s.circle((0, 0), v['radius'])\n");
+    }
+    MainWindow window;
+    window.resize(1000, 700);
+    window.show();
+    auto* view = window.findChild<SketchView*>();
+    REQUIRE(view != nullptr);
+    script::PluginOptions o;
+    o.silent = true;
+    o.values = {{"radius", "8", ""}};
+    REQUIRE(script::runPlugin(plugin, o).ok);
+    const Document& doc = view->document();
+    REQUIRE(doc.sketch().generated().size() == 1);
+    view->fitAll();
+    QCoreApplication::processEvents();
+
+    double shown = 0.0;
+    QTimer::singleShot(0, [&] {  // the menu: Edit
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menu != nullptr);
+        CHECK(menu->actions().front()->text() == "Edit Ring...");
+        QTimer::singleShot(0, [&] {  // its form: from 8; made 12
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            REQUIRE(dialog != nullptr);
+            auto* radius = dialog->findChild<QDoubleSpinBox*>("radius");
+            REQUIRE(radius != nullptr);
+            shown = radius->value();
+            radius->setValue(12);
+            dialog->accept();
+        });
+        menu->setActiveAction(menu->actions().front());
+        QTest::keyClick(menu, Qt::Key_Return);
+    });
+    const QPoint rim = view->toScreen({8, 0}).toPoint();
+    CHECK(view->rect().contains(rim));
+    CHECK(doc.sketch().generatedOf(view->pickAt(rim, false)) != core::kNoId);
+    CHECK(view->selection().empty());
+    QTest::mouseClick(view, Qt::RightButton, {}, rim);
+    CHECK(shown == 8.0);
+    std::vector<double> radii;
+    for (const auto& [id, e] : doc.sketch().entities()) {
+        if (e.kind() == core::EntityKind::Circle) {
+            radii.push_back(doc.sketch().circle(id).radius);
+        }
+    }
+    CHECK(radii == std::vector<double>{12.0});
+    CHECK(doc.sketch().generated().size() == 1);
 }

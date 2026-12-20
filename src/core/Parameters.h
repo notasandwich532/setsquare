@@ -60,7 +60,8 @@ struct Users
     std::vector<std::string> parameters;
     std::vector<Id> dimensions;  // (and patterns and offsets)
     std::vector<Id> texts;       // (and annotations)
-    bool empty() const { return parameters.empty() && dimensions.empty() && texts.empty(); }
+    std::vector<Id> generated;   // what plugins made, run with it (see core::Generated)
+    bool empty() const { return parameters.empty() && dimensions.empty() && texts.empty() && generated.empty(); }
 };
 Users usersOf(const Sketch& sketch, const std::string& name);
 

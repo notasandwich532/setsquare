@@ -9,6 +9,8 @@ add_library(drawdoc STATIC
     Images.h
     Import.cpp
     Import.h
+    Plugins.cpp
+    Plugins.h
     TextShapes.cpp
     TextShapes.h
 )
@@ -37,7 +39,6 @@ add_library(setsquare_lib STATIC
     NumberInput.cpp
     NumberInput.h
     BrowserPanel.cpp
-    Plugins.cpp
     ConstraintPanel.cpp
     FontPicker.cpp
     FontPicker.h

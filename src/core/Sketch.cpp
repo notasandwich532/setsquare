@@ -2625,6 +2625,42 @@ void Sketch::retarget(Id from, Id to)
     }
 }
 
+Id Sketch::addGenerated(Generated generated)
+{
+    generated.id = nextId();
+    const Id id = generated.id;
+    m_generated.emplace(id, std::move(generated));
+    return id;
+}
+
+void Sketch::setGenerated(const Generated& generated)
+{
+    if (!m_generated.contains(generated.id)) {
+        throw SketchError("unknown generated feature " + std::to_string(generated.id));
+    }
+    if (generated.items.empty()) {
+        m_generated.erase(generated.id);
+        return;
+    }
+    m_generated[generated.id] = generated;
+}
+
+void Sketch::insertGenerated(const Generated& generated)
+{
+    m_generated[generated.id] = generated;
+    m_nextId = std::max(m_nextId, generated.id + 1);
+}
+
+Id Sketch::generatedOf(Id item) const
+{
+    for (const auto& [id, g] : m_generated) {
+        if (std::ranges::find(g.items, item) != g.items.end()) {
+            return id;
+        }
+    }
+    return kNoId;
+}
+
 void Sketch::clear()
 {
     m_entities.clear();
@@ -2634,6 +2670,7 @@ void Sketch::clear()
     m_texts.clear();
     m_images.clear();
     m_drawnDimensions.clear();
+    m_generated.clear();
     m_dimensionDecimals = 2;
     m_page.reset();
     m_background.reset();

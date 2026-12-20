@@ -607,6 +607,11 @@ Users usersOf(const Sketch& sketch, const std::string& name)
             out.texts.push_back(id);
         }
     }
+    for (const auto& [id, g] : sketch.generated()) {
+        if (std::ranges::any_of(g.inputs, [&](const GeneratedInput& in) { return uses(in.expression); })) {
+            out.generated.push_back(id);
+        }
+    }
     for (const auto& [id, c] : sketch.constraints()) {
         const bool setting = std::ranges::any_of(c.settings, [&](const auto& kv) { return uses(kv.second); });
         if ((!c.expression.empty() && uses(c.expression)) || setting) {
@@ -671,6 +676,20 @@ void rename(Sketch& s, const std::string& was, const std::string& b)
     }
     for (const DrawnDimension& d : dims) {
         s.setDrawnDimension(d);
+    }
+    // What plugins made, run with it: the sums they'll be run with again.
+    std::vector<Generated> generated;
+    for (const auto& [id, g] : s.generated()) {
+        Generated changed = g;
+        for (GeneratedInput& in : changed.inputs) {
+            in.expression = renamed(in.expression, was, b);
+        }
+        if (changed.inputs != g.inputs) {
+            generated.push_back(std::move(changed));
+        }
+    }
+    for (const Generated& g : generated) {
+        s.setGenerated(g);
     }
 }
 

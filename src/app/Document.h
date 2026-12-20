@@ -151,6 +151,11 @@ public:
     // the undone commands off (redo puts them back), so replaying the history on a new sketch
     // rebuilds this one. Saved in .setsq files.
     const QStringList& history() const { return m_history; }
+    // The history from `from` on (what a plugin's run recorded) as one line instead (empty: none).
+    void collapseHistory(qsizetype from, const QString& line);
+    // Runs again what a plugin made (see core::Generated), silently: set by the script host, used
+    // when a parameter its answers use changes.
+    void setRerun(std::function<void(core::Id generated)> rerun) { m_rerun = std::move(rerun); }
     // The history (or its first part) was recorded by an older version of the app, whose commands
     // made other things: replayed now, it may not rebuild the drawing exactly (see kRecorderVersion).
     bool historyFromOlderVersion() const { return !m_history.isEmpty() && m_historyRecorder < core::kRecorderVersion; }
@@ -326,6 +331,7 @@ private:
     bool m_transactionChanged = false;
 
     int m_silence = 0;
+    std::function<void(core::Id)> m_rerun;
     QStringList m_history;
     int m_historyRecorder = core::kRecorderVersion;  // (saved with it; older: see historyFromOlderVersion)
 };
