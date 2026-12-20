@@ -1,9 +1,14 @@
 // Plugins: scripts that ask for values (app.ask), and the macros folder's plugins.
 
 #include "Document.h"
+#include "Plugins.h"
 #include "PythonHost.h"
 
 #include <catch2/catch_test_macros.hpp>
+
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
 
 using namespace core;
 
@@ -55,4 +60,55 @@ TEST_CASE("app.ask: a form's fields from their defaults; what's entered comes ba
     CHECK(c.ok);
     script::setUiHooks({});
     script::setDocument(nullptr);
+}
+
+
+TEST_CASE("Plugins: a header says what a script is; scanned by menu and name; installed with its icon", "[plugins]")
+{
+    QTemporaryDir from, into;
+    auto write = [](const QString& path, const QByteArray& text) {
+        QFile f(path);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write(text);
+    };
+    write(from.filePath("gear.py"), "#!/usr/bin/env python\n"
+                                    "# name: Spur Gear\n"
+                                    "# description: An involute spur gear\n"
+                                    "#   menu : Gears\n"
+                                    "# version: 1.2\n"
+                                    "# toolbar: yes\n"
+                                    "\n"
+                                    "v = app.ask('Spur gear', teeth=20)\n"
+                                    "# name: not this (after the code)\n");
+    write(from.filePath("gear.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    write(from.filePath("plain.py"), "s.line((0, 0), (1, 1))\n");
+    write(from.filePath("cam.py"), "# name: Disc Cam\n# menu: gears\n");
+
+    const plugins::Plugin gear = plugins::read(from.filePath("gear.py"));
+    CHECK(gear.hasHeader);
+    CHECK(gear.name == "Spur Gear");
+    CHECK(gear.description == "An involute spur gear");
+    CHECK(gear.menu == "Gears");
+    CHECK(gear.version == "1.2");
+    CHECK(gear.toolbar);
+    CHECK(QFileInfo(gear.icon).fileName() == "gear.svg");  // (beside it, by its name)
+    const plugins::Plugin plain = plugins::read(from.filePath("plain.py"));
+    CHECK(!plain.hasHeader);
+    CHECK(plain.name == "plain");
+
+    // By menu (none first), then name.
+    const std::vector<plugins::Plugin> all = plugins::scan(from.path());
+    REQUIRE(all.size() == 3);
+    CHECK(all[0].name == "plain");
+    CHECK(all[1].name == "Disc Cam");
+    CHECK(all[2].name == "Spur Gear");
+
+    QString error;
+    const QString installed = plugins::install(from.filePath("gear.py"), into.path(), &error);
+    REQUIRE(!installed.isEmpty());
+    CHECK(QFileInfo::exists(into.filePath("gear.py")));
+    CHECK(QFileInfo::exists(into.filePath("gear.svg")));
+    CHECK(plugins::scan(into.path()).front().name == "Spur Gear");
+    CHECK(plugins::install(from.filePath("gear.svg"), into.path(), &error).isEmpty());
+    CHECK(error.contains(".py"));
 }

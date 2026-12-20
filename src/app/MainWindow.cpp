@@ -7,6 +7,7 @@
 
 #include <QImageReader>
 #include "NumberInput.h"
+#include "Plugins.h"
 
 #include "BrowserPanel.h"
 #include "ColorBar.h"
@@ -1653,20 +1654,31 @@ void MainWindow::createActions()
             + m_console->recording().join(QLatin1Char('\n')) + QLatin1Char('\n');
         file.write(body.toUtf8());
     });
-    macroMenu->addSeparator();
-    // The macros folder's scripts, listed fresh each time the menu opens.
-    auto* macroList = macroMenu->addMenu(tr("Macros Folder"));
-    connect(macroList, &QMenu::aboutToShow, this, [this, macroList] {
-        macroList->clear();
-        const QFileInfoList files = QDir(macrosFolder()).entryInfoList({QStringLiteral("*.py")}, QDir::Files, QDir::Name);
-        if (files.isEmpty()) {
-            macroList->addAction(tr("(none yet)"))->setEnabled(false);
+    auto* install = macroMenu->addAction(tr("&Install Plugin..."));
+    install->setObjectName(QStringLiteral("installPluginAction"));
+    install->setToolTip(tr("Copy a plugin (a .py file, and its icon) into the macros folder, to list it here"));
+    connect(install, &QAction::triggered, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("Install Plugin"), QString(), tr("Python (*.py)"));
+        if (path.isEmpty()) {
+            return;
         }
-        for (const QFileInfo& fi : files) {
-            connect(macroList->addAction(fi.completeBaseName()), &QAction::triggered, this,
-                    [this, path = fi.absoluteFilePath()] { runScript(path); });
+        QString error;
+        const QString installed = plugins::install(path, macrosFolder(), &error);
+        if (installed.isEmpty()) {
+            QMessageBox::warning(this, tr("Install Plugin"), error);
+            return;
         }
+        refreshPlugins();
+        statusBar()->showMessage(tr("Installed %1").arg(plugins::read(installed).name), 5000);
     });
+    // The macros folder's plugins and macros below this, by their headers' names and menus (made
+    // afresh each time the menu opens, so new ones show; and now, for the tool search to find).
+    m_pluginsFrom = macroMenu->addSeparator();
+    m_macroMenu = macroMenu;
+    connect(macroMenu, &QMenu::aboutToShow, this, &MainWindow::refreshPlugins);
+    m_pluginBar = addToolBar(tr("Plugins"));
+    m_pluginBar->setObjectName(QStringLiteral("pluginBar"));
+    refreshPlugins();
 
     // --- View ---
     auto* viewMenu = menuBar()->addMenu(tr("&View"));
@@ -1749,4 +1761,49 @@ void MainWindow::updateSolveStatus()
     if (style != m_solveLabel->styleSheet()) {
         m_solveLabel->setStyleSheet(style);
     }
+}
+
+void MainWindow::refreshPlugins()
+{
+    // What's below the separator: made again.
+    const QList<QAction*> all = m_macroMenu->actions();
+    for (qsizetype i = all.indexOf(m_pluginsFrom) + 1; i < all.size(); ++i) {
+        m_macroMenu->removeAction(all[i]);
+        if (QMenu* sub = all[i]->menu()) {
+            sub->deleteLater();
+        }
+        all[i]->deleteLater();
+    }
+    m_pluginBar->clear();
+    const std::vector<plugins::Plugin> found = plugins::scan(macrosFolder());
+    if (found.empty()) {
+        m_macroMenu->addAction(tr("(no plugins or macros yet: Install Plugin..., or Open Macros Folder)"))->setEnabled(false);
+    }
+    std::map<QString, QMenu*> menus;
+    for (const plugins::Plugin& p : found) {
+        QMenu* into = m_macroMenu;
+        if (!p.menu.isEmpty()) {
+            QMenu*& sub = menus[p.menu.toLower()];
+            if (!sub) {
+                sub = m_macroMenu->addMenu(p.menu);
+            }
+            into = sub;
+        }
+        const QIcon icon = p.icon.isEmpty() ? QIcon() : QIcon(p.icon);
+        QAction* run = into->addAction(icon, p.name);
+        QString about = p.description;
+        if (!p.version.isEmpty()) {
+            about += (about.isEmpty() ? QString() : QStringLiteral(" ")) + tr("(version %1)").arg(p.version);
+        }
+        run->setToolTip(about.isEmpty() ? p.name : about);
+        run->setStatusTip(about);
+        connect(run, &QAction::triggered, this, [this, path = p.path] { runScript(path); });
+        if (p.toolbar) {
+            QAction* button = m_pluginBar->addAction(icon, p.name);
+            button->setToolTip(run->toolTip());
+            connect(button, &QAction::triggered, this, [this, path = p.path] { runScript(path); });
+        }
+    }
+    m_macroMenu->setToolTipsVisible(true);
+    m_pluginBar->setVisible(!m_pluginBar->actions().isEmpty());
 }

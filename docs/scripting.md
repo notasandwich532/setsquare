@@ -27,6 +27,27 @@ predefined. Elsewhere, start with `import setsquare; doc = setsquare.document();
 - In the console, each call is its own step, just like the UI action it may have been recorded from.
 - `with doc.transaction(): ...` groups any block into a single step.
 
+## Plugins
+
+A plugin is a script in the macros folder (Macros → Open Macros Folder) with a header: comment lines
+at its top, read without running it. It's listed in the Macros menu by its name (in its `menu`),
+found by the tool search, and can have a toolbar button. Macros → Install Plugin... copies one in
+(with its icon).
+
+```python
+# name: Spur Gear
+# description: An involute spur gear, from its module and teeth
+# menu: Gears
+# version: 1.0
+# icon: gear.svg        (next to it; or gear.svg / gear.png by the file's name)
+# toolbar: yes
+
+v = app.ask("Spur gear", module=1.0, teeth=20, pressure_angle=20.0)
+if v is not None:
+    ...   # make it, as one undo step
+```
+A script without a header is a plain macro, listed by its file's name.
+
 ## The recorder
 
 With *Record UI actions* ticked, the console shows each action as Python while you work:

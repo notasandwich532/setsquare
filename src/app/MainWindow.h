@@ -40,6 +40,9 @@ public:
     void importDrawing(const QString& path = {});
     // A .setsq file's pages as new pages (asks which file, without one).
     void importAsPages(const QString& path = {});
+    // The macros folder's plugins and macros, listed in the Macros menu (and the Plugins toolbar)
+    // again: by their headers (see Plugins.h).
+    void refreshPlugins();
     // What's selected, as a drawing of its own (asks where, unless given).
     void saveSelection(const QString& path = {});
 
@@ -83,6 +86,9 @@ private:
     static constexpr size_t kRecentTools = 5;
     std::vector<ToolKind> m_recentTools;  // most recent first
     class QMenu* m_recentMenu = nullptr;
+    class QMenu* m_macroMenu = nullptr;
+    QAction* m_pluginsFrom = nullptr;  // (the separator the plugins are listed after)
+    class QToolBar* m_pluginBar = nullptr;
     class ScriptConsole* m_console = nullptr;
     class QDockWidget* m_consoleDock = nullptr;
     class ToolSearch* m_search = nullptr;

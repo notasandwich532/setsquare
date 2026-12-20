@@ -37,6 +37,7 @@ add_library(setsquare_lib STATIC
     NumberInput.cpp
     NumberInput.h
     BrowserPanel.cpp
+    Plugins.cpp
     ConstraintPanel.cpp
     FontPicker.cpp
     FontPicker.h

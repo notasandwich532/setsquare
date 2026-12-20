@@ -615,7 +615,13 @@ Everything the app does can be done from Python. See [scripting.md](scripting.md
   each thing you do in the app as Python.
 - **Macros → Run Script…** (`Ctrl+Shift+R`) runs a `.py` file as one undo step.
 - **Macros → Save Recording as Macro…** turns a recorded session into a reusable macro.
-- **Macros Folder** lists saved macros to run; **Open Macros Folder** shows them on disk.
+- The macros folder's **plugins and macros** are listed at the bottom of the Macros menu (and found
+  by the tool search, `S`). **Install Plugin...** copies one in; **Open Macros Folder** shows them
+  on disk.
+- A **plugin** is a script with a few comment lines at its top saying what it is: its `name`,
+  `description`, the `menu` to list it in (a submenu of Macros), `version`, `icon`, and `toolbar: yes`
+  for a button on the Plugins toolbar. It can ask for its values in a form (`app.ask`). Things like
+  gears and cams are meant to be plugins, with the app as their engine.
 - `setsquare-cli script.py` runs scripts without the window, for batch jobs.
 
 ---
