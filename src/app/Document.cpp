@@ -259,6 +259,31 @@ core::Id Document::addGroup(const std::vector<core::Id>& items, QString* error)
     return id;
 }
 
+bool Document::setFixed(const std::vector<core::Id>& ids, bool fixed, QString* error)
+{
+    core::Sketch working = m_sketch;
+    QStringList python;
+    try {
+        Editor ed(working, &python);
+        for (core::Id id : ids) {
+            if (!working.isReference(id)) {
+                ed.setFixed(id, fixed);
+            }
+        }
+    }
+    catch (const core::SketchError& e) {
+        if (error) {
+            *error = errorText(e);
+        }
+        return false;
+    }
+    if (!commitChecked(std::move(working), error, {}, ids, true)) {
+        return false;
+    }
+    record(python.join(QLatin1Char('\n')));
+    return true;
+}
+
 bool Document::setDimensionValue(core::Id dimension, double value, QString* error)
 {
     if (m_sketch.hasConstraint(dimension) && m_sketch.constraint(dimension).driven) {
@@ -796,7 +821,7 @@ bool solveInSteps(const core::Sketch& before, core::Sketch& working)
 }  // namespace
 
 bool Document::commitChecked(core::Sketch working, QString* error, const std::vector<core::Id>& hold,
-                             const std::vector<core::Id>& edited)
+                             const std::vector<core::Id>& edited, bool allowRedundant)
 {
     // Writes back on success.
     core::SolveResult result = hold.empty() ? core::solve(working) : core::solveHolding(working, hold);
@@ -834,7 +859,7 @@ bool Document::commitChecked(core::Sketch working, QString* error, const std::ve
         problem = tr("That would conflict with existing constraints");
         blamed = newOnes(conflictingNow, conflictingBefore);
     }
-    else if (redundantNow.size() > redundantBefore.size()) {
+    else if (!allowRedundant && redundantNow.size() > redundantBefore.size()) {
         problem = tr("That would over-constrain the sketch");
         blamed = newOnes(redundantNow, redundantBefore);
     }

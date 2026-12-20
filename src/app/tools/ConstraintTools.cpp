@@ -130,13 +130,13 @@ ConstraintTool::Outcome ConstraintTool::tryApply(const std::vector<Id>& refs)
             emit view().message(QObject::tr("The origin and axes are always fixed"));
             return Outcome::Rejected;
         }
-        view().tryEdit(QObject::tr("Fix"), [&](Editor& ed) {
-            for (Id id : ids) {
-                if (!ed.sketch().isReference(id)) {
-                    ed.setFixed(id, !ed.sketch().entity(id).fixed);
-                }
-            }
-        });
+        // Each picked one the other way (all the same way: fixed, unless they all are already).
+        const bool fix = std::ranges::any_of(ids, [&](Id id) { return !s.isReference(id) && !s.entity(id).fixed; });
+        QString error;
+        if (!doc().setFixed(ids, fix, &error)) {
+            emit view().message(error);
+            return Outcome::Rejected;
+        }
         return Outcome::Applied;
     }
 

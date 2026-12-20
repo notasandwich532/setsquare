@@ -2185,13 +2185,9 @@ SolveResult Solver::solve()
             }
         }
     }
-    result.dof = dofs;
-    // When everything is pinned down, PlaneGCS reports "over-constrained by n" as negative DOF.
-    // If none of the extra equations is the user's (e.g. an arc slot's five arcs, where any four
-    // of their radius rules imply the fifth), the sketch is just fully constrained.
-    if (result.dof < 0 && result.redundant.empty() && result.conflicting.empty()) {
-        result.dof = 0;
-    }
+    // When everything is pinned down, PlaneGCS reports "over-constrained by n" as negative DOF:
+    // no freedom left (0); the extra equations are reported as redundant (or conflicting).
+    result.dof = std::max(dofs, 0);
 
     result.ok = status == GCS::SolveStatus::Success && result.conflicting.empty();
 

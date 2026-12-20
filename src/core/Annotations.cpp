@@ -486,17 +486,35 @@ std::optional<TolerancePieces> tolerancePieces(const Sketch& s, const DrawnDimen
         p.after.erase(0, degree.size());
     }
     const double v = value(s, d);
-    const int places = d.decimals < 0 ? s.dimensionDecimals() : d.decimals;
+    // The tolerance's numbers: the dimension's places, or as many more as its deviations need to
+    // show themselves (0.048 with a drawing of whole millimetres: 0.048, not 0), up to 6.
+    int places = d.decimals < 0 ? s.dimensionDecimals() : d.decimals;
+    for (double x : {d.upper, d.lower}) {
+        int need = 0;
+        while (need < 6 && std::abs(x * std::pow(10.0, need) - std::round(x * std::pow(10.0, need))) > 1e-6) {
+            ++need;
+        }
+        places = std::max(places, need);
+    }
+    auto shown = [&](double x) {
+        char buffer[64];
+        std::snprintf(buffer, sizeof buffer, "%.*f", places, x);
+        std::string out = buffer;
+        if (out.front() == '-' && out.find_first_not_of("-0.") == std::string::npos) {
+            out.erase(0, 1);
+        }
+        return out;
+    };
     // A deviation as written: signed, and nothing at all as 0.
     auto deviation = [&](double x) {
         if (std::abs(x) < 0.5 * std::pow(10.0, -places)) {
             return std::string("0");
         }
-        return (x > 0 ? "+" : "") + number(s, d, x) + unit;
+        return (x > 0 ? "+" : "") + shown(x) + unit;
     };
     switch (d.tolerance) {
         case Tolerance::Symmetric:
-            p.value = number(s, d, v) + unit + " \xC2\xB1" + number(s, d, std::abs(d.upper)) + unit;  // ±
+            p.value = number(s, d, v) + unit + " \xC2\xB1" + shown(std::abs(d.upper)) + unit;  // ±
             break;
         case Tolerance::Deviation:
             p.value = number(s, d, v) + unit;
@@ -505,8 +523,8 @@ std::optional<TolerancePieces> tolerancePieces(const Sketch& s, const DrawnDimen
             p.stacked = true;
             break;
         default:  // Limits
-            p.upper = number(s, d, v + std::max(d.upper, d.lower)) + unit;
-            p.lower = number(s, d, v + std::min(d.upper, d.lower)) + unit;
+            p.upper = shown(v + std::max(d.upper, d.lower)) + unit;  // (limits: as precise as the tolerance)
+            p.lower = shown(v + std::min(d.upper, d.lower)) + unit;
             p.stacked = true;
             break;
     }

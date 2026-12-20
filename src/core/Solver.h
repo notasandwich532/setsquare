@@ -14,7 +14,7 @@ namespace core
 struct SolveResult
 {
     bool ok = false;  // solved, and no conflicting constraints
-    int dof = 0;      // remaining degrees of freedom
+    int dof = 0;      // remaining degrees of freedom (never below 0: over-constrained shows in redundant/conflicting)
     std::vector<Id> conflicting;         // constraint ids that over-constrain inconsistently
     std::vector<Id> redundant;           // constraint ids that are implied by others
     std::vector<Id> partiallyRedundant;  // constraint ids partly implied by others

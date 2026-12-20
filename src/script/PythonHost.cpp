@@ -1078,10 +1078,12 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         cls.def_property(
                "fixed", [](const T& i) { return entity(i.id).fixed; },
                [](const T& i, bool fixed) {
-                   editReturningId("Fix", [&](Editor& ed) {
-                       ed.setFixed(i.id, fixed);
-                       return i.id;
-                   });
+                   entity(i.id);
+                   Call call;
+                   QString error;
+                   if (!call.target().setFixed({i.id}, fixed, &error)) {
+                       throw py::value_error(error.toStdString());
+                   }
                },
                "Locked in place (the origin is always fixed).")
             .def_property(
@@ -3569,6 +3571,17 @@ def run_console(source, g, l):
 
 QString defaultHome()
 {
+    // Next to the executable (an installed app, the Windows build); or, in a build tree that puts
+    // executables in subfolders (src/script/ on Linux), in a folder above it.
+    QDir dir(QCoreApplication::applicationDirPath());
+    for (int up = 0; up < 4; ++up) {
+        if (QFileInfo(dir.filePath(QStringLiteral("python"))).isDir()) {
+            return dir.filePath(QStringLiteral("python"));
+        }
+        if (!dir.cdUp()) {
+            break;
+        }
+    }
     return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("python"));
 }
 

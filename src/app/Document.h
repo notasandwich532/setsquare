@@ -95,6 +95,10 @@ public:
     bool setParameter(const QString& name, const QString& expression, QString* error = nullptr);  // (new: added)
     bool renameParameter(const QString& from, const QString& to, QString* error = nullptr);  // (and where it's used)
     bool deleteParameter(const QString& name, QString* error = nullptr);  // (not while something uses it)
+    // Fixes (or frees) geometry: refused (with why) if that conflicts with its constraints (it
+    // would have to move); constraints it makes redundant are allowed, and reported (see
+    // core::SolveResult::redundant). Recorded as p12.fixed = True.
+    bool setFixed(const std::vector<core::Id>& ids, bool fixed, QString* error = nullptr);
     // Groups items (curves, points) so they keep their places relative to each other (see
     // core/Groups.h). Checked like a constraint; kNoId (and why) if it can't be.
     core::Id addGroup(const std::vector<core::Id>& items, QString* error = nullptr);
@@ -257,8 +261,10 @@ private:
     // Commits a solved working copy if it isn't more over-constrained than the current sketch.
     // `hold`: points to keep in place where the sketch leaves a choice.
     // edited: what the change was to (blamed, with what holds it, if the solve just fails).
+    // `allowRedundant`: more constraints made redundant is fine (fixing what's constrained: the
+    // constraints are then implied, as in Fusion); only a conflict or no solution refuses it.
     bool commitChecked(core::Sketch working, QString* error, const std::vector<core::Id>& hold = {},
-                       const std::vector<core::Id>& edited = {});
+                       const std::vector<core::Id>& edited = {}, bool allowRedundant = false);
     static std::vector<core::Id> blockersOf(const core::Sketch& s, const std::vector<core::Id>& constraints);
     static QString describeItem(const core::Sketch& s, core::Id id);
     core::Id midpointOnLine(const std::vector<core::Id>& refs, QString* error);
