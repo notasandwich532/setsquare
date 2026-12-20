@@ -3,6 +3,9 @@
 Everything you can do in the UI can be done from Python, and every UI action is recorded as the
 Python that reproduces it.
 
+The scripting is made with use by an LLM in mind: an AI assistant can build and change drawings
+through `setsquare-cli`, read back what it made, and be told clearly what went wrong.
+
 Python is bundled with the app: CPython 3.14, built by vcpkg and shipped as `python/` next to the
 executables. It runs in isolated mode, so whatever Python is installed on the machine, and its
 environment variables, never get involved.
