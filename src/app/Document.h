@@ -142,7 +142,7 @@ public:
     void reset(core::Sketch sketch = {});
 
     // --- command history ---
-    // The Python commands that built the current sketch, oldest first, one per edit: what the
+    // The Python commands that built the drawing (every page: page operations are among them), oldest first, one per edit: what the
     // recorder writes for UI actions and for calls made from scripts and the console. Undo takes
     // the undone commands off (redo puts them back), so replaying the history on a new sketch
     // rebuilds this one. Saved in .setsq files.
@@ -225,15 +225,16 @@ signals:
     void pagesChanged();
 
 private:
-    // The pages: the one shown has its sketch and history in m_sketch and m_history (its entry's
-    // are empty); the others' are kept as they were left (shared by the undo steps holding them).
+    // The pages: the one shown has its sketch in m_sketch (its entry's is empty); the others' are
+    // kept as they were left (shared by the undo steps holding them). The history is the whole
+    // file's: page operations are in it (doc.add_page(...), doc.show_page(...)), so it rebuilds
+    // every page.
     struct StoredPage
     {
         QString name;
         std::shared_ptr<const core::Sketch> sketch;
-        QStringList history;
-        int recorder = core::kRecorderVersion;
     };
+    void recordShown();  // (doc.show_page(...): one for a run of them with nothing between)
     std::vector<StoredPage> m_pages{StoredPage{}};
     int m_shown = 0;
     // The page shown kept (into m_pages), and another brought out to be shown, with the shared

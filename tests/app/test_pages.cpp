@@ -2,6 +2,7 @@
 
 #include "BrowserPanel.h"
 #include "Document.h"
+#include "PythonHost.h"
 #include "SketchView.h"
 #include "Snapshot.h"
 
@@ -139,11 +140,15 @@ TEST_CASE("Pages in the browser: listed, shown by clicking, renamed, added and d
     QListWidget* pages = browser.pagesList();
     REQUIRE(pages->count() == 1);
     CHECK(pages->item(0)->text() == "Page 1");
+    auto* box = browser.findChild<QWidget*>("pagesBox");
+    REQUIRE(box != nullptr);
+    CHECK(box->isHidden());  // (one page: nothing to choose between)
 
     doc.modify("line", [](Sketch& s) { s.addLine(0, 0, 10, 0); });
     view.setSelection({doc.sketch().entities().rbegin()->first});
     browser.addPage();
     REQUIRE(pages->count() == 2);
+    CHECK(!box->isHidden());
     CHECK(doc.currentPage() == 1);
     CHECK(pages->currentRow() == 1);
     CHECK(view.selection().empty());  // (what was picked was on the other page)
@@ -169,7 +174,49 @@ TEST_CASE("Pages in the browser: listed, shown by clicking, renamed, added and d
     browser.deletePage(1, false);
     CHECK(doc.pageCount() == 1);
     CHECK(pages->count() == 1);
+    CHECK(box->isHidden());
     doc.undo();
     CHECK(pages->count() == 2);
     saveSnapshot(browser, "_browser");
+}
+
+TEST_CASE("Pages: the history has the page operations, and replayed it makes every page", "[pages]")
+{
+    Document doc;
+    doc.edit("line", [](Editor& ed) { ed.line(ed.point(0, 0), ed.point(10, 0)); });
+    REQUIRE(doc.addPage("Template") == 1);
+    doc.edit("lines", [](Editor& ed) {
+        ed.line(ed.point(0, 0), ed.point(0, 10));
+        ed.line(ed.point(0, 10), ed.point(5, 10));
+    });
+    REQUIRE(doc.showPage(0));
+    REQUIRE(doc.showPage(1));
+    REQUIRE(doc.showPage(0));  // (a run of them: one line)
+    doc.edit("line", [](Editor& ed) { ed.line(ed.point(20, 0), ed.point(30, 0)); });
+    REQUIRE(doc.duplicatePage(1) == 2);
+    REQUIRE(doc.renamePage(2, "Spare"));
+    REQUIRE(doc.movePage(2, 0));
+    REQUIRE(doc.addPage("Gone") >= 0);
+    REQUIRE(doc.deletePage(doc.currentPage()));
+    const QStringList history = doc.history();
+    CHECK(history.count(QStringLiteral("doc.show_page(\"Page 1\")")) == 1);
+    INFO(history.join('\n').toStdString());
+
+    Document replay;
+    script::setDocument(&replay);
+    const script::RunResult r = script::runConsole(history.join('\n'));
+    script::setDocument(nullptr);
+    INFO(r.error.toStdString());
+    REQUIRE(r.ok);
+    REQUIRE(replay.pageCount() == doc.pageCount());
+    for (int i = 0; i < doc.pageCount(); ++i) {
+        CHECK(replay.pageName(i) == doc.pageName(i));
+        CHECK(lines(replay.pageSketch(i)) == lines(doc.pageSketch(i)));
+    }
+    CHECK(replay.pageName(replay.currentPage()) == doc.pageName(doc.currentPage()));
+
+    // Undone: the page operation comes off the history with it.
+    const qsizetype before = doc.history().size();
+    doc.undo();  // (adding and deleting "Gone": the delete)
+    CHECK(doc.history().size() == before - 1);
 }

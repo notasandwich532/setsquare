@@ -69,6 +69,7 @@ private:
     Document& m_doc;
     SketchView& m_view;
     QTreeWidget* m_tree;
+    QWidget* m_pagesBox = nullptr;  // (the pages' heading and list: shown with more than one)
     QListWidget* m_pages = nullptr;
     bool m_fillingPages = false;
     bool m_rebuilding = false;

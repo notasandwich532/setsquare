@@ -126,7 +126,13 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(2);
 
-    // The pages: drawings of their own; the one shown is what's below.
+    // The pages: drawings of their own; the one shown is what's below. (Only with more than one:
+    // the layers' + adds the second.)
+    m_pagesBox = new QWidget(this);
+    m_pagesBox->setObjectName(QStringLiteral("pagesBox"));
+    auto* pagesLayout = new QVBoxLayout(m_pagesBox);
+    pagesLayout->setContentsMargins(0, 0, 0, 0);
+    pagesLayout->setSpacing(2);
     auto* pagesBar = new QHBoxLayout;
     pagesBar->setContentsMargins(6, 2, 4, 0);
     auto* pagesLabel = new QLabel(tr("Pages"), this);
@@ -145,14 +151,15 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
     pageMenu->addAction(tr("Import File as New Pages..."), this, &BrowserPanel::importPages);
     addPageButton->setMenu(pageMenu);
     pagesBar->addWidget(addPageButton);
-    layout->addLayout(pagesBar);
+    pagesLayout->addLayout(pagesBar);
     m_pages = new QListWidget(this);
     m_pages->setObjectName(QStringLiteral("pages"));
     m_pages->setContextMenuPolicy(Qt::CustomContextMenu);
     m_pages->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     m_pages->setToolTip(tr("Click a page to show it; double-click (or F2) to rename it. Each page is a drawing of "
                            "its own; the parameters are shared by all of them."));
-    layout->addWidget(m_pages);
+    pagesLayout->addWidget(m_pages);
+    layout->addWidget(m_pagesBox);
     connect(m_pages, &QListWidget::currentRowChanged, this, [this](int row) {
         if (m_fillingPages || row < 0 || row == m_doc.currentPage()) {
             return;
@@ -179,13 +186,16 @@ BrowserPanel::BrowserPanel(Document& doc, SketchView& view, QWidget* parent)
     auto* add = new QToolButton(this);
     add->setObjectName(QStringLiteral("add"));
     add->setText(QStringLiteral("+"));
-    add->setToolTip(tr("New layer or sublayer"));
+    add->setToolTip(tr("New layer, sublayer, folder or page"));
     add->setAutoRaise(true);
     add->setPopupMode(QToolButton::InstantPopup);
     auto* addMenu = new QMenu(add);
     addMenu->addAction(tr("New Layer"), this, &BrowserPanel::addLayer);
     addMenu->addAction(tr("New Sublayer"), this, &BrowserPanel::addSublayer);
     addMenu->addAction(tr("New Folder (with this layer)"), this, &BrowserPanel::addFolder);
+    addMenu->addSeparator();
+    addMenu->addAction(tr("New Page"), this, &BrowserPanel::addPage);
+    addMenu->addAction(tr("Import File as New Pages..."), this, &BrowserPanel::importPages);
     add->setMenu(addMenu);
     auto* layersLabel = new QLabel(tr("Layers"), this);
     layersLabel->setStyleSheet(QStringLiteral("font-weight: 600;"));
@@ -711,6 +721,7 @@ void BrowserPanel::rebuildPages()
         }
     }
     m_pages->setCurrentRow(m_doc.currentPage());
+    m_pagesBox->setVisible(m_doc.pageCount() > 1);
     // As tall as its pages (up to six; then it scrolls).
     const int rows = std::clamp(m_doc.pageCount(), 1, 6);
     m_pages->setFixedHeight(rows * m_pages->sizeHintForRow(0) + 2 * m_pages->frameWidth() + 2);

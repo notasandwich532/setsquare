@@ -474,8 +474,9 @@ Starting it with geometry selected measures that.
 
 ## Pages
 
-A drawing can have several **pages**, each a drawing of its own: its own geometry, layers, page
-setup and history. They're listed at the top of the Browser.
+A drawing can have several **pages**, each a drawing of its own: its own geometry, layers and page
+setup. With more than one, they're listed at the top of the Browser; the Layers **+** button adds
+the second (New Page, or Import File as New Pages).
 
 - Click a page to show it. Double-click it (or F2) to rename it.
 - The **+** button adds a new page, duplicates the one shown, or imports a file's pages. Right-click
@@ -486,6 +487,8 @@ setup and history. They're listed at the top of the Browser.
 - A driven parameter is measured on its own page; the others use what it last measured there.
 - Undo goes back across pages, showing the page each edit was on. Adding, deleting, renaming and
   moving pages are undone too.
+- The command history (File → Command History) is the whole file's: page operations are in it
+  (`doc.add_page(...)`, `doc.show_page(...)`), so replaying it rebuilds every page.
 - The **PDF** export has every page, each at its own size. The other exports are of the page shown.
 - File → **Import as New Pages...** (or Import, with Into: New pages) brings another `.setsq`'s pages
   in as new pages, named after the file. Its parameters join the drawing's; where it shares a name

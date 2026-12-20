@@ -1258,9 +1258,13 @@ void Document::announce(const QString& python)
 bool Document::saveCopy(const QString& path, QString* error) const
 {
     QSaveFile file(path);  // writes to a temp file and renames, so a failed save can't truncate
-    // Every page, each with the shared parameters (as they are now) and its own history.
+    // Every page, each with the shared parameters (as they are now); the history (the whole
+    // file's) with the first.
     std::vector<core::Sketch> sketches(m_pages.size());
-    std::vector<std::vector<std::string>> histories(m_pages.size());
+    std::vector<std::string> history;
+    for (const QString& entry : m_history) {
+        history.push_back(entry.toStdString());
+    }
     std::vector<core::PageOut> pages;
     for (size_t i = 0; i < m_pages.size(); ++i) {
         const bool shown = static_cast<int>(i) == m_shown;
@@ -1268,11 +1272,8 @@ bool Document::saveCopy(const QString& path, QString* error) const
             sketches[i] = *m_pages[i].sketch;
             sketches[i].setParameters(m_sketch.parameters());
         }
-        for (const QString& entry : shown ? m_history : m_pages[i].history) {
-            histories[i].push_back(entry.toStdString());
-        }
-        pages.push_back({m_pages[i].name.toStdString(), shown ? &m_sketch : &sketches[i], &histories[i],
-                         shown ? m_historyRecorder : m_pages[i].recorder});
+        pages.push_back({m_pages[i].name.toStdString(), shown ? &m_sketch : &sketches[i], i == 0 ? &history : nullptr,
+                         m_historyRecorder});
     }
     const std::string json = core::toJson(pages, m_shown);
     if (!file.open(QIODevice::WriteOnly) || file.write(json.data(), qint64(json.size())) != qint64(json.size())
@@ -1359,8 +1360,8 @@ bool Document::open(const QString& path, QString* error)
         return out;
     };
     reset(std::move(loaded[static_cast<size_t>(shown)].sketch));
-    m_history = historyOf(loaded[static_cast<size_t>(shown)].history);
-    const int recorder = loaded[static_cast<size_t>(shown)].recorder;
+    m_history = historyOf(loaded.front().history);  // (the whole file's: with the first page)
+    const int recorder = loaded.front().recorder;
     m_historyRecorder = m_history.empty() ? core::kRecorderVersion : recorder;  // (the oldest part decides)
     // The other pages, kept as they are (each settled when it's shown).
     m_pages.clear();
@@ -1369,8 +1370,6 @@ bool Document::open(const QString& path, QString* error)
         p.name = loaded[i].name.empty() ? tr("Page %1").arg(i + 1) : QString::fromStdString(loaded[i].name);
         if (static_cast<int>(i) != shown) {
             p.sketch = std::make_shared<const core::Sketch>(std::move(loaded[i].sketch));
-            p.history = historyOf(loaded[i].history);
-            p.recorder = p.history.isEmpty() ? core::kRecorderVersion : loaded[i].recorder;
         }
         m_pages.push_back(std::move(p));
     }
@@ -1779,8 +1778,6 @@ void Document::stashShown()
 {
     StoredPage& p = m_pages[static_cast<size_t>(m_shown)];
     p.sketch = std::make_shared<const core::Sketch>(std::move(m_sketch));
-    p.history = std::exchange(m_history, {});
-    p.recorder = m_historyRecorder;
     m_sketch = {};
 }
 
@@ -1789,8 +1786,6 @@ void Document::bringOut(int index, std::vector<core::Parameter> shared, QString*
     StoredPage& p = m_pages[static_cast<size_t>(index)];
     m_sketch = *p.sketch;
     p.sketch.reset();
-    m_history = std::exchange(p.history, {});
-    m_historyRecorder = p.recorder;
     m_shown = index;
     // The shared parameters, as they are now, worked out here.
     m_sketch.setParameters(std::move(shared));
@@ -1870,8 +1865,22 @@ bool Document::showPage(int index, QString* error)
     bringOut(index, std::move(shared), error);
     emit pagesChanged();
     emit changed();
-    announce(QStringLiteral("doc.show_page(%1)").arg(pyString(pageName(index))));
+    recordShown();
     return true;
+}
+
+void Document::recordShown()
+{
+    // (In the history, so replaying it puts what follows on this page; a run of them is one.)
+    const QString line = QStringLiteral("doc.show_page(%1)").arg(pyString(pageName(m_shown)));
+    if (!m_history.isEmpty() && m_history.back().startsWith(QStringLiteral("doc.show_page("))) {
+        m_history.back() = line;
+        if (m_silence == 0) {
+            emit recorded(line);
+        }
+        return;
+    }
+    record(line);
 }
 
 namespace
@@ -1912,7 +1921,7 @@ int Document::addPage(const QString& name, QString* error)
         m_pages.insert(m_pages.begin() + at, StoredPage{n, std::make_shared<const core::Sketch>(std::move(fresh))});
         bringOut(at, std::move(shared), nullptr);
     });
-    announce(QStringLiteral("doc.add_page(%1)").arg(pyString(n)));
+    record(QStringLiteral("doc.add_page(%1)").arg(pyString(n)));
     return at;
 }
 
@@ -1936,12 +1945,11 @@ int Document::duplicatePage(int index, QString* error)
         core::Sketch copy = index == m_shown ? m_sketch : *m_pages[static_cast<size_t>(index)].sketch;
         copy.setPageId(newPageId());  // (its driven parameters stay the original's: measured there)
         std::vector<core::Parameter> shared = m_sketch.parameters();
-        const QStringList history = index == m_shown ? m_history : m_pages[static_cast<size_t>(index)].history;
         stashShown();
-        m_pages.insert(m_pages.begin() + at, StoredPage{n, std::make_shared<const core::Sketch>(std::move(copy)), history});
+        m_pages.insert(m_pages.begin() + at, StoredPage{n, std::make_shared<const core::Sketch>(std::move(copy))});
         bringOut(at, std::move(shared), nullptr);
     });
-    announce(QStringLiteral("doc.duplicate_page(%1)").arg(pyString(pageName(index))));
+    record(QStringLiteral("doc.duplicate_page(%1)").arg(pyString(pageName(index))));
     return at;
 }
 
@@ -1970,7 +1978,7 @@ bool Document::renamePage(int index, const QString& name, QString* error)
     }
     const QString was = m_pages[static_cast<size_t>(index)].name;
     pageEdit([&] { m_pages[static_cast<size_t>(index)].name = n; });
-    announce(QStringLiteral("doc.rename_page(%1, %2)").arg(pyString(was), pyString(n)));
+    record(QStringLiteral("doc.rename_page(%1, %2)").arg(pyString(was), pyString(n)));
     return true;
 }
 
@@ -2014,7 +2022,7 @@ bool Document::deletePage(int index, QString* error)
         }
         m_sketch.setParameters(std::move(shared));
     });
-    announce(QStringLiteral("doc.delete_page(%1)").arg(pyString(was)));
+    record(QStringLiteral("doc.delete_page(%1)").arg(pyString(was)));
     return true;
 }
 
@@ -2041,7 +2049,7 @@ bool Document::movePage(int from, int to, QString* error)
             }
         }
     });
-    announce(QStringLiteral("doc.move_page(%1, %2)").arg(pyString(name)).arg(to));
+    record(QStringLiteral("doc.move_page(%1, %2)").arg(pyString(name)).arg(to));
     return true;
 }
 
@@ -2102,12 +2110,7 @@ bool Document::importPages(const QString& path, QString* error)
              ++k) {
             n = QStringLiteral("%1 (%2)").arg(wanted).arg(k);
         }
-        QStringList history;
-        for (const std::string& entry : loaded[i].history) {
-            history << QString::fromStdString(entry);
-        }
-        pages.push_back({n, std::make_shared<const core::Sketch>(std::move(loaded[i].sketch)), history,
-                         history.isEmpty() ? core::kRecorderVersion : loaded[i].recorder});
+        pages.push_back({n, std::make_shared<const core::Sketch>(std::move(loaded[i].sketch))});
     }
     const int at = m_shown + 1;
     pageEdit([&] {
@@ -2115,6 +2118,6 @@ bool Document::importPages(const QString& path, QString* error)
         m_pages.insert(m_pages.begin() + at, pages.begin(), pages.end());
         bringOut(at, std::move(shared), error);
     });
-    announce(QStringLiteral("doc.import_pages(%1)").arg(pyString(path)));
+    record(QStringLiteral("doc.import_pages(%1)").arg(pyString(path)));
     return true;
 }
