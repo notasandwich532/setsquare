@@ -235,6 +235,7 @@ const std::pair<ToolKind, const char*> kToolNames[] = {
     {ToolKind::Ellipse, "ellipse"},
     {ToolKind::SplineFit, "spline"},
     {ToolKind::SplineControl, "spline_control"},
+    {ToolKind::Involute, "involute"},
     {ToolKind::Gradient, "gradient"},
     {ToolKind::ResetFill, "reset_fill"},
     {ToolKind::Hatch, "hatch"},
@@ -1399,6 +1400,7 @@ void MainWindow::createActions()
                 {
                     {ToolKind::SplineFit, tr("Fit Point Spline"), {}},
                     {ToolKind::SplineControl, tr("Control Point Spline"), {}},
+                    {ToolKind::Involute, tr("Involute"), {}},
                 });
     addDropdown(toolbar, tr("Polygon"),
                 {

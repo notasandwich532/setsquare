@@ -75,6 +75,7 @@ enum class ToolKind
     Ellipse,
     SplineFit,
     SplineControl,
+    Involute,
     Gradient,
     ResetFill,
     Image,

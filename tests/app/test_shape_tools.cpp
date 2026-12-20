@@ -304,6 +304,36 @@ TEST_CASE("Ellipse tool: centre, an axis end, then the other axis", "[shapes][cu
     CHECK(f.recorded.last().contains("s.ellipse("));
 }
 
+TEST_CASE("Involute tool: centre, where it leaves its circle, how far out; it unwinds towards the click",
+          "[shapes][curves]")
+{
+    for (const bool below : {false, true}) {
+        Fixture f;
+        f.view.setTool(ToolKind::Involute);
+        f.click(20, 20);  // (off the origin and axes: nothing snapped)
+        f.click(30, 20);
+        // 15 out: counter-clockwise it ends above the start (y > 0), clockwise below.
+        const double u = std::sqrt(15.0 * 15.0 / 100.0 - 1.0);
+        const double y = 20 + 10 * (std::sin(u) - u * std::cos(u)) * (below ? -1 : 1);
+        const double x = 20 + 10 * (std::cos(u) + u * std::sin(u));
+        f.move(x, y);
+        f.click(x, y);
+        REQUIRE(f.count(EntityKind::Involute) == 1);
+        for (const auto& [id, e] : f.sketch().entities()) {
+            if (e.kind() == EntityKind::Involute) {
+                const core::Involute& iv = f.sketch().involute(id);
+                CHECK(iv.clockwise == below);
+                const Point& end = f.sketch().point(iv.end);
+                CHECK(std::hypot(end.x - 20, end.y - 20) == Approx(15).margin(0.5));
+                CHECK((end.y - 20) * (below ? -1 : 1) > 0);
+            }
+        }
+        f.requireClean(5);
+        CHECK(f.recorded.last().contains("s.involute("));
+        CHECK(f.recorded.last().contains("clockwise=True") == below);
+    }
+}
+
 TEST_CASE("Spline tool: click points, Enter to finish; the first point again closes it", "[shapes][curves]")
 {
     Fixture f;

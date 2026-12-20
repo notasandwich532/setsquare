@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" version="1.1"
+     width="24" height="24" viewBox="0 0 24 24">
+  <!-- Setsquare icon -->
+  <g id="layer1" inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <g id="layer1-fills" inkscape:label="Fills">
+      <path d="M8.9,18.1 L10.1,18.1 L10.1,16.9 L8.9,16.9 L8.9,18.1 Z" fill="#4da3ff" fill-rule="evenodd" stroke="none"/>
+      <path d="M16.25,16.8471 C16.1605,16.9258 16.073,16.9956 15.9888,17.0572 C15.9045,17.1187 15.8235,17.1721 15.7469,17.2181 C15.6702,17.2642 15.5979,17.3029 15.5308,17.3354 C15.4638,17.3679 15.4019,17.3941 15.3462,17.4151 C15.2904,17.4361 15.2406,17.452 15.1975,17.464 C15.1545,17.4759 15.118,17.4839 15.0887,17.4893 C15.0594,17.4946 15.0372,17.4973 15.0223,17.4987 C15.0075,17.5 15,17.5 15,17.5 A5.5,5.5 0 0,1 14.8561,18.75 L16.25,18.75 L16.25,16.8471 Z" fill="#4da3ff" fill-rule="evenodd" stroke="none"/>
+      <path d="M12.9751,2.9414 C12.9751,2.9414 12.9751,2.9414 12.9751,2.9414 L12.9751,0.9105 L10.4751,0.9105 L10.4751,3.4105 L12.9751,3.4105 L12.9751,2.9414 Z" fill="#4da3ff" fill-rule="evenodd" stroke="none"/>
+    </g>
+    <g id="layer1-sublayer1" inkscape:label="Sublayer 1">
+      <path d="M15,17.5 C15,17.5 15.0088,17.5 15.0261,17.4983 C15.0435,17.4966 15.0695,17.4932 15.1038,17.4864 C15.138,17.4797 15.1805,17.4695 15.2307,17.4544 C15.2808,17.4393 15.3386,17.4192 15.4032,17.3926 C15.4678,17.366 15.5391,17.333 15.6162,17.2921 C15.6933,17.2511 15.7762,17.2024 15.8635,17.1445 C15.9508,17.0866 16.0426,17.0196 16.1373,16.9425 C16.2321,16.8653 16.3299,16.778 16.4292,16.6797 C16.5284,16.5814 16.629,16.4721 16.7294,16.3512 C16.8297,16.2303 16.9297,16.0977 17.0275,15.9531 C17.1254,15.8085 17.2211,15.6519 17.3127,15.4831 C17.4043,15.3144 17.4919,15.1334 17.5734,14.9404 C17.655,14.7475 17.7305,14.5424 17.798,14.3258 C17.8656,14.1091 17.9251,13.8808 17.9748,13.6414 C18.0245,13.4021 18.0642,13.1518 18.0922,12.8914 C18.1202,12.631 18.1364,12.3606 18.139,12.0813 C18.1416,11.8019 18.1307,11.5137 18.1046,11.2181 C18.0785,10.9225 18.0371,10.6194 17.9791,10.3105 C17.9211,10.0017 17.8463,9.6871 17.7536,9.3686 C17.6609,9.0501 17.5501,8.7277 17.4203,8.4036 C17.2905,8.0794 17.1416,7.7535 16.9728,7.4281 C16.804,7.1026 16.6153,6.7776 16.4061,6.4555 C16.1968,6.1334 15.9671,5.8142 15.7166,5.5004 C15.4661,5.1866 15.1948,4.8781 14.9027,4.5777 C14.6107,4.2772 14.2979,3.9848 13.9646,3.7029 C13.6313,3.4211 13.2776,3.1499 12.9041,2.892 C12.5306,2.634 12.1373,2.3893 11.7251,2.1605" fill="none" stroke="#d5d9de" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="9.5" cy="17.5" r="5.5" fill="none" stroke="#d5d9de" stroke-width="1.5" stroke-linecap="butt" stroke-dasharray="7.5,4.5"/>
+      <line x1="8.9" y1="18.1" x2="10.1" y2="18.1" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="10.1" y1="18.1" x2="10.1" y2="16.9" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="10.1" y1="16.9" x2="8.9" y2="16.9" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="8.9" y1="16.9" x2="8.9" y2="18.1" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="13.75" y1="18.75" x2="16.25" y2="18.75" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="16.25" y1="18.75" x2="16.25" y2="16.25" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="16.25" y1="16.25" x2="13.75" y2="16.25" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="13.75" y1="16.25" x2="13.75" y2="18.75" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="10.4751" y1="3.4105" x2="12.9751" y2="3.4105" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="12.9751" y1="3.4105" x2="12.9751" y2="0.9105" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="12.9751" y1="0.9105" x2="10.4751" y2="0.9105" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="10.4751" y1="0.9105" x2="10.4751" y2="3.4105" fill="none" stroke="#4da3ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

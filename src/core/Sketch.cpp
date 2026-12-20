@@ -22,6 +22,7 @@ const char* toString(EntityKind kind)
         case EntityKind::Ellipse: return "ellipse";
         case EntityKind::EllipseArc: return "ellipse_arc";
         case EntityKind::Spline: return "spline";
+        case EntityKind::Involute: return "involute";
     }
     return "?";
 }
@@ -832,6 +833,12 @@ Id Sketch::project(Id source)
         const Id start = point(ea->start);
         id = addEllipseArc(centre, major, minor, start, point(ea->end));
     }
+    else if (const auto* iv = std::get_if<Involute>(&copy.geom)) {
+        const Id centre = point(iv->center);
+        const Id base = point(iv->base);
+        const Id end = point(iv->end);
+        id = addInvolute(centre, base, end, iv->clockwise, iv->isPiece() ? point(iv->start) : kNoId);
+    }
     else if (const auto* sp = std::get_if<Spline>(&copy.geom)) {
         // Its points (and a piece's ends) projected: the same curve, following the original's.
         Spline projected = *sp;
@@ -963,6 +970,9 @@ void Sketch::checkGeometry(const Entity& e) const
             }
             else if constexpr (std::is_same_v<T, EllipseArc>) {
                 return {g.center, g.major, g.minor, g.start, g.end};
+            }
+            else if constexpr (std::is_same_v<T, Involute>) {
+                return g.isPiece() ? std::vector<Id>{g.center, g.base, g.end, g.start} : std::vector<Id>{g.center, g.base, g.end};
             }
             else if constexpr (std::is_same_v<T, Spline>) {
                 std::vector<Id> all = g.points;
@@ -1137,6 +1147,25 @@ Id Sketch::addEllipseArc(Id center, Id major, Id minor, Id start, Id end)
 {
     requireLayer({center, major, minor, start, end}, activeLayer());
     Entity e{nextId(), EllipseArc{center, major, minor, start, end}};
+    e.sublayer = m_activeSublayer;
+    try {
+        checkGeometry(e);
+    }
+    catch (...) {
+        --m_nextId;
+        throw;
+    }
+    m_entities.emplace(e.id, e);
+    return e.id;
+}
+
+Id Sketch::addInvolute(Id center, Id base, Id end, bool clockwise, Id start)
+{
+    requireLayer({center, base, end}, activeLayer());
+    if (start != kNoId) {
+        requireLayer({start}, activeLayer());
+    }
+    Entity e{nextId(), Involute{center, base, end, clockwise, start}};
     e.sublayer = m_activeSublayer;
     try {
         checkGeometry(e);
@@ -1456,8 +1485,8 @@ void Sketch::validate(ConstraintType type, const std::vector<Id>& refs, double v
             break;
         case ConstraintType::Radius:
         case ConstraintType::Diameter:
-            if (!(refs.size() == 1 && (isRound(refs[0]) || isElliptic(refs[0])))) {
-                fail("expects (circle|arc|ellipse)");  // (an ellipse's: its major semi-axis)
+            if (!(refs.size() == 1 && (isRound(refs[0]) || isElliptic(refs[0]) || kindOf(refs[0]) == K::Involute))) {
+                fail("expects (circle|arc|ellipse|involute)");  // (an ellipse's: its major semi-axis; an involute's: its base circle's)
             }
             if (!(value > 0.0)) {
                 fail("value must be positive");
@@ -1551,7 +1580,7 @@ void Sketch::validateFeature(ConstraintType type, const std::vector<Id>& refs, d
                     // (an ellipse's or spline's offset is a spline)
                     const EntityKind source = kindOf(curves[i]), made = kindOf(curves[g * n + i]);
                     const bool curvy = source == EntityKind::Ellipse || source == EntityKind::EllipseArc
-                        || source == EntityKind::Spline;
+                        || source == EntityKind::Spline || source == EntityKind::Involute;
                     if (made != source && !(curvy && made == EntityKind::Spline)) {
                         fail("expects offsets of the same kinds as their sources");
                     }
@@ -1801,6 +1830,12 @@ void Sketch::rebindPoint(Id curve, Id oldPoint, Id newPoint)
         swap(ea->minor);
         swap(ea->start);
         swap(ea->end);
+    }
+    else if (auto* iv = std::get_if<Involute>(&e.geom)) {
+        swap(iv->center);
+        swap(iv->base);
+        swap(iv->end);
+        swap(iv->start);
     }
     else if (auto* sp = std::get_if<Spline>(&e.geom)) {
         for (Id& p : sp->points) {
@@ -2310,6 +2345,9 @@ void checkText(const Sketch& s, const Text& t)
         if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
             return {ea->start, ea->end};
         }
+        if (const auto* iv = std::get_if<Involute>(&e.geom)) {
+            return {iv->first(), iv->end};
+        }
         if (const auto* sp = std::get_if<Spline>(&e.geom)) {
             if (sp->isPiece()) {
                 return {sp->start, sp->end};
@@ -2731,6 +2769,7 @@ const Arc& Sketch::arc(Id id) const { return geomAs<Arc>(entity(id), "arc"); }
 const Ellipse& Sketch::ellipse(Id id) const { return geomAs<Ellipse>(entity(id), "ellipse"); }
 const EllipseArc& Sketch::ellipseArc(Id id) const { return geomAs<EllipseArc>(entity(id), "elliptical arc"); }
 const Spline& Sketch::spline(Id id) const { return geomAs<Spline>(entity(id), "spline"); }
+const Involute& Sketch::involute(Id id) const { return geomAs<Involute>(entity(id), "involute"); }
 
 bool Sketch::isElliptic(Id id) const
 {
@@ -2778,6 +2817,13 @@ std::vector<Id> Sketch::definingPoints(Id id) const
                 all.push_back(sp.end);
             }
             return all;
+        }
+        case EntityKind::Involute: {
+            const auto& iv = std::get<Involute>(e.geom);
+            if (iv.isPiece()) {
+                return {iv.center, iv.base, iv.end, iv.start};
+            }
+            return {iv.center, iv.base, iv.end};
         }
     }
     return {};

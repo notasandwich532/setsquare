@@ -278,6 +278,28 @@ Path Path::spline(std::vector<Bezier> pieces, bool closed, double from, double s
     return p;
 }
 
+Path Path::involute(Vec2 c, double r, double base, bool clockwise, double from, double span)
+{
+    Path p;
+    p.m_kind = Kind::Involute;
+    p.c = c;
+    p.r = r;
+    p.baseAngle = base;
+    p.clockwise = clockwise;
+    p.start = from;
+    p.sweep = span;
+    return p;
+}
+
+double Path::involuteRoll(double r, double distance)
+{
+    if (!(r > 0)) {
+        return 0.0;
+    }
+    const double q = distance / r;
+    return q > 1 ? std::sqrt(q * q - 1) : 0.0;
+}
+
 double Path::end() const
 {
     return m_kind == Kind::Line ? 1.0 : sweep;
@@ -317,6 +339,12 @@ Vec2 Path::at(double t) const
         case Kind::Ellipse:
         case Kind::EllipseArc: return ellipseShape.at(start + t);
         case Kind::Spline: return splineAt(start + t, false);
+        case Kind::Involute: {
+            // c + r (e(phi) - s u rot90(e(phi))), phi = base + s u
+            const double u = start + t, s = clockwise ? -1.0 : 1.0, phi = baseAngle + s * u;
+            const Vec2 e{std::cos(phi), std::sin(phi)};
+            return add(c, mul(sub(e, mul(rot90(e), s * u)), r));
+        }
     }
     return {};
 }
@@ -330,6 +358,13 @@ Vec2 Path::derivative(double t) const
         case Kind::Ellipse:
         case Kind::EllipseArc: return ellipseShape.derivative(start + t);
         case Kind::Spline: return splineAt(start + t, true);
+        case Kind::Involute: {
+            // (where it leaves its circle it stops for an instant: there, its direction as it goes
+            // on, just enough to say which way)
+            const double u = start + t, phi = baseAngle + (clockwise ? -u : u);
+            const double speed = std::abs(u) < 1e-9 ? 1e-9 : u;
+            return {r * speed * std::cos(phi), r * speed * std::sin(phi)};
+        }
     }
     return {};
 }
@@ -417,6 +452,8 @@ std::vector<Vec2> Path::polyline(int perUnit) const
     switch (m_kind) {
         case Kind::Line: return {a, b};
         case Kind::Spline: return sample(0, sweep, std::max(2, static_cast<int>(std::ceil(sweep * perUnit))));
+        case Kind::Involute:  // (sharply bent near its circle)
+            return sample(0, sweep, std::max(8, static_cast<int>(std::ceil((sweep / (kTwoPi / 4) + 1) * perUnit))));
         default: return sample(0, sweep, std::max(4, static_cast<int>(std::ceil(sweep / (kTwoPi / 4) * perUnit))));
     }
 }
@@ -431,9 +468,46 @@ double Path::length() const
     return total;
 }
 
+std::vector<Bezier> Path::beziersBetween(double from, double to) const
+{
+    if (m_kind == Kind::Involute) {
+        Path part = *this;
+        part.start = start + std::min(from, to);
+        part.sweep = std::abs(to - from);
+        std::vector<Bezier> out = part.beziers();
+        if (to < from) {
+            std::ranges::reverse(out);
+            for (Bezier& piece : out) {
+                std::ranges::reverse(piece.p);
+            }
+        }
+        return out;
+    }
+    std::vector<Bezier> out =
+        Path::spline(pieces, closedSpline, start + std::min(from, to), std::abs(to - from)).beziers();
+    if (to < from) {
+        std::ranges::reverse(out);
+        for (Bezier& piece : out) {
+            std::ranges::reverse(piece.p);
+        }
+    }
+    return out;
+}
+
 std::vector<Bezier> Path::beziers() const
 {
     std::vector<Bezier> out;
+    if (m_kind == Kind::Involute) {
+        // Hermite pieces (its points and directions at their ends), short enough to be close.
+        const int n = std::max(1, static_cast<int>(std::ceil(sweep / 0.1)));
+        const double h = sweep / n;
+        for (int i = 0; i < n; ++i) {
+            const double t0 = h * i, t1 = h * (i + 1);
+            const Vec2 p0 = at(t0), p1 = at(t1);
+            out.push_back({{p0, add(p0, mul(derivative(t0), h / 3)), sub(p1, mul(derivative(t1), h / 3)), p1}});
+        }
+        return out;
+    }
     if (m_kind != Kind::Spline || pieces.empty()) {
         return out;
     }
@@ -475,6 +549,11 @@ std::array<double, 4> box(const Sketch& s, Id id)
         const EllipseFrame f = ellipseFrame(s, id);
         const double r = std::max(f.a, f.b);
         return {f.c.x - r, f.c.y - r, f.c.x + r, f.c.y + r};
+    }
+    if (e.kind() == EntityKind::Involute) {  // (the circle its end is on)
+        const Path p = pathOf(s, id);
+        const double r = p.r * std::sqrt(1 + (p.start + p.sweep) * (p.start + p.sweep));
+        return {p.c.x - r, p.c.y - r, p.c.x + r, p.c.y + r};
     }
     if (e.kind() == EntityKind::Line) {
         const Vec2 a = pos(s, s.line(id).p1), b = pos(s, s.line(id).p2);
@@ -531,6 +610,15 @@ Path pathOf(const Sketch& s, Id id)
             }
             return Path::spline(std::move(pieces), false, u0, u1 - u0);
         }
+        case EntityKind::Involute: {
+            // From the nearer its circle of its ends to the other.
+            const Involute& iv = s.involute(id);
+            const Vec2 c = pos(s, iv.center), b = sub(pos(s, iv.base), c);
+            const double r = std::max(norm(b), 1e-12);
+            const double u0 = iv.isPiece() ? Path::involuteRoll(r, norm(sub(pos(s, iv.start), c))) : 0.0;
+            const double u1 = Path::involuteRoll(r, norm(sub(pos(s, iv.end), c)));
+            return Path::involute(c, r, std::atan2(b.y, b.x), iv.clockwise, std::min(u0, u1), std::abs(u1 - u0));
+        }
         case EntityKind::Point: break;
     }
     throw SketchError("not a curve");
@@ -542,6 +630,7 @@ std::vector<Vec2> crossingSamples(const Path& p)
     switch (p.kind()) {
         case Path::Kind::Line: n = 1; break;
         case Path::Kind::Spline: n = std::max(8, static_cast<int>(std::ceil(p.end() * 48))); break;
+        case Path::Kind::Involute: n = std::max(24, static_cast<int>(std::ceil(p.end() * 96))); break;
         default: n = std::max(16, static_cast<int>(std::ceil(p.end() / kTwoPi * 192))); break;
     }
     return p.sample(0, p.end(), n);

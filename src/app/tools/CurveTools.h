@@ -22,6 +22,22 @@ protected:
     bool snaps(size_t step) const override { return step < 2; }
 };
 
+// Involute (of a circle: a gear tooth's flank): click the centre of its circle, then where it
+// leaves the circle (its radius and direction), then how far out it goes; it unwinds the way
+// that passes nearer that click. Its end is a point kept on it, to drag or dimension.
+class InvoluteTool : public StepTool
+{
+public:
+    using StepTool::StepTool;
+
+protected:
+    int steps() const override { return 3; }
+    QString hintFor(size_t step) const override;
+    QString label() const override { return QObject::tr("Involute"); }
+    void build(Editor& ed, const std::vector<Snap>& clicks) override;
+    bool snaps(size_t step) const override { return step < 2; }
+};
+
 // Spline: click its points (each can snap to geometry, as a line's ends do). Through them (fit)
 // or pulled by them (control). Enter or double-click finishes it; clicking the first point again
 // closes it; Backspace takes the last point back; Esc throws it away.

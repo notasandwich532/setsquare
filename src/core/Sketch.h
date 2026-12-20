@@ -74,6 +74,22 @@ struct EllipseArc
     Id end = kNoId;
 };
 
+// The involute of a circle (a gear tooth's flank): the path of the end of a string unwound from
+// it. Its centre is the circle's; `base` is on the circle (giving its radius, the base radius,
+// and where it leaves it), and it unwinds counter-clockwise or clockwise from there (as the
+// string goes round: the curve turns away the other way). It runs from there to `end`, kept on
+// it; or, trimmed, from `start` (also kept on it: kNoId, from `base`).
+struct Involute
+{
+    Id center = kNoId;
+    Id base = kNoId;
+    Id end = kNoId;
+    bool clockwise = false;
+    Id start = kNoId;
+    Id first() const { return start != kNoId ? start : base; }  // where it starts
+    bool isPiece() const { return start != kNoId; }
+};
+
 enum class SplineKind
 {
     Fit,      // passes through its points (a centripetal Catmull-Rom curve)
@@ -105,6 +121,7 @@ enum class EntityKind
     Ellipse,
     EllipseArc,
     Spline,
+    Involute,
 };
 
 // A part of the drawing edited on its own: its geometry, constraints and text show (and can be
@@ -180,7 +197,7 @@ bool pageSizeByName(const std::string& name, double& width, double& height);
 struct Entity
 {
     Id id = kNoId;
-    std::variant<Point, Line, Circle, Arc, Ellipse, EllipseArc, Spline> geom;
+    std::variant<Point, Line, Circle, Arc, Ellipse, EllipseArc, Spline, Involute> geom;
     bool construction = false;  // reference geometry, not part of the drawing
     bool fixed = false;         // locked in place (Fusion's "Fix")
     Id sublayer = kNoId;        // which sublayer it's in (none: the origin and axes)
@@ -575,6 +592,7 @@ public:
     Id addEllipse(Id center, Id major, Id minor);
     Id addEllipseArc(Id center, Id major, Id minor, Id start, Id end);
     Id addSpline(const Spline& spline);  // a whole curve or a piece (see Spline)
+    Id addInvolute(Id center, Id base, Id end, bool clockwise = false, Id start = kNoId);
 
     // --- constraints ---
     // Validates the references for the type; throws SketchError when they don't fit.
@@ -833,6 +851,7 @@ public:
     const Ellipse& ellipse(Id id) const;
     const EllipseArc& ellipseArc(Id id) const;
     const Spline& spline(Id id) const;
+    const Involute& involute(Id id) const;
     // Ellipse or elliptical arc: its centre, major and minor points.
     bool isElliptic(Id id) const;
     std::array<Id, 3> ellipseAxes(Id id) const;  // centre, major, minor

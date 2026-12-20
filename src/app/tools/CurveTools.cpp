@@ -5,6 +5,8 @@
 
 #include <QPainter>
 
+#include <core/Curves.h>
+
 #include <cmath>
 
 using core::Id;
@@ -48,6 +50,46 @@ void EllipseTool::build(Editor& ed, const std::vector<Snap>& c)
     }
     const Id minor = ed.point(pc.x + n.x * b, pc.y + n.y * b);
     ed.ellipse(centre, major, minor);
+}
+
+// =============================================================================================
+// Involute
+// =============================================================================================
+
+QString InvoluteTool::hintFor(size_t step) const
+{
+    switch (step) {
+        case 0: return QObject::tr("Involute: click the centre of its circle");
+        case 1: return QObject::tr("Click where it leaves the circle (its radius)");
+        default: return QObject::tr("Click how far out it goes (round to either side: the way it unwinds)");
+    }
+}
+
+void InvoluteTool::build(Editor& ed, const std::vector<Snap>& c)
+{
+    const Id centre = resolveSnap(ed, c[0]);
+    const Id base = resolveSnap(ed, c[1]);
+    const core::Point& pc = ed.sketch().point(centre);
+    const core::Point& pb = ed.sketch().point(base);
+    const Vec2 o{pc.x, pc.y};
+    const double r = std::hypot(pb.x - pc.x, pb.y - pc.y);
+    const double out = std::hypot(c[2].pos.x - pc.x, c[2].pos.y - pc.y);
+    if (!(r > 0.0)) {
+        throw core::SketchError("involute: its circle has no size");
+    }
+    if (out <= r * (1 + 1e-9)) {
+        throw core::SketchError("involute: it goes out from its circle");
+    }
+    // The way it unwinds: the one whose point that far out is nearer the click.
+    const double u = core::curve::Path::involuteRoll(r, out), a0 = std::atan2(pb.y - pc.y, pb.x - pc.x);
+    Vec2 ends[2];
+    for (int cw = 0; cw < 2; ++cw) {
+        ends[cw] = core::curve::Path::involute(o, r, a0, cw == 1, 0.0, u).at(u);
+    }
+    auto gap = [&](Vec2 p) { return std::hypot(p.x - c[2].pos.x, p.y - c[2].pos.y); };
+    const bool clockwise = gap(ends[1]) < gap(ends[0]);
+    const Vec2 e = ends[clockwise ? 1 : 0];
+    ed.involute(centre, base, ed.point(e.x, e.y), clockwise);
 }
 
 // =============================================================================================

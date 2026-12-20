@@ -76,7 +76,7 @@ s.drag([p7], 0, 10)
 ```
 
 Items are named by id: `p` point, `l` line, `c` circle, `a` arc, `e` ellipse, `ea` elliptical arc,
-`sp` spline, `k` constraint, `d` dimension, `f` fill, `t` text.
+`sp` spline, `iv` involute, `k` constraint, `d` dimension, `f` fill, `t` text.
 In the console those names always resolve to the live item, so you can paste recorded lines back
 in. Macros → Save Recording as Macro… writes the session out as a `.py` file.
 
@@ -96,11 +96,22 @@ e.major_radius, e.minor_radius, e.angle  # s.radius(e, value=30): the major semi
 sp = s.spline([(0, 0), (10, 10), (20, 0)])                    # through the points
 sp = s.spline([p1, p2, p3, p4], kind="control", closed=True)  # pulled by them
 sp.points, sp.kind, sp.closed, sp.length
+iv = s.involute(center, (20, 0), 26)     # a circle's involute: centre, where it leaves the circle,
+                                         # and its end (a point, or how far out it goes)
+iv = s.involute(center, base, 26, clockwise=True, start=21)  # unwound the other way, from 21 out
+iv.center, iv.base, iv.start, iv.end, iv.clockwise, iv.base_radius, iv.length
+s.radius(iv, value=18)                   # its base radius
 bottom, right, top, left = s.rectangle((0, 0), (30, 20))   # sides come H/V constrained
 s.delete(l, c)                           # and whatever depends on them
 ```
 
-Ellipses and splines work like the other curves: points can be kept on them (`s.coincident`),
+An involute (`s.involute`) is the curve a gear tooth's flank follows: the path of the end of a
+string unwound from a circle. `base` is on that circle (its radius, the base radius, and where the
+curve leaves it); its end (and a trimmed one's `start`) are kept on it. A plugin making a gear
+can give the tip and root circles' radii as `end` and `start`. Exported, it's Bézier curves (SVG)
+or a spline (DXF), within about a millionth of its base radius.
+
+Ellipses, splines and involutes work like the other curves: points can be kept on them (`s.coincident`),
 they can be tangent to any curve (`s.tangent`, also where they join end to end), they close
 areas for fills, cut and can be trimmed or broken (an ellipse becomes an elliptical arc,
 `s.ellipse_arc`; a spline a piece of itself with `start` and `end` points), and copy, mirror

@@ -280,6 +280,19 @@ std::optional<std::vector<Edge>> loopEdges(const std::vector<Vec2>& pts, const s
                 }
                 break;
             }
+            case curve::Path::Kind::Involute: {
+                // Bezier pieces close to it, from the first point to the last.
+                e.pieces = p.beziersBetween(p.param(e.from), p.param(e.to));
+                if (e.pieces.empty()) {
+                    e.kind = Edge::Kind::Line;
+                }
+                else {
+                    e.kind = Edge::Kind::Bezier;
+                    e.pieces.front().p[0] = e.from;
+                    e.pieces.back().p[3] = e.to;
+                }
+                break;
+            }
         }
         edges.push_back(std::move(e));
     };
@@ -987,7 +1000,7 @@ std::string writeSvg(const Sketch& s, const SvgOptions& o, SvgPieces* pieces)
             }
             out << indent << "  <path d=\"" << d << (p.closed() ? " Z" : "") << '"' << style << "/>\n";
         }
-        else if (e.kind() == EntityKind::Spline) {
+        else if (e.kind() == EntityKind::Spline || e.kind() == EntityKind::Involute) {  // (an involute: close to it)
             const curve::Path p = curve::pathOf(s, item.curve);
             const std::vector<curve::Bezier> pieces = p.beziers();
             std::string d;
@@ -1999,7 +2012,7 @@ std::string toDxf(const Sketch& s, const DxfOptions& o)
             e.real(41, t0);
             e.real(42, t1);
         }
-        else if (ent.kind() == EntityKind::Spline) {
+        else if (ent.kind() == EntityKind::Spline || ent.kind() == EntityKind::Involute) {  // (an involute: close to it)
             writeSpline(curve::pathOf(s, item.curve).beziers(), item.layer, item.look);
         }
         else {

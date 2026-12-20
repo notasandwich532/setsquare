@@ -51,10 +51,12 @@ public:
         Ellipse,
         EllipseArc,
         Spline,
+        Involute,
     };
 
     // Parameters run from 0 to end(): 0..1 along a line; the angle from the start for circles,
-    // arcs, ellipses and elliptical arcs; along a spline, one unit per Bezier piece.
+    // arcs, ellipses and elliptical arcs; along a spline, one unit per Bezier piece; along an
+    // involute, the angle of string unwound (from `start`).
     Kind kind() const { return m_kind; }
     double end() const;
     bool closed() const;  // circle, ellipse, whole closed spline (the parameter wraps)
@@ -70,8 +72,11 @@ public:
     std::vector<Vec2> polyline(int perUnit = 16) const;
     double length() const;
     // A spline path as Bezier pieces from its start to its end (cut where it starts or ends part
-    // way along one).
+    // way along one); an involute's, close to it (within about 1e-6 of its base radius).
     std::vector<Bezier> beziers() const;
+    // The same kind of path from `from` to `to` along this one (for a spline or an involute; to
+    // before from: backwards).
+    std::vector<Bezier> beziersBetween(double from, double to) const;
 
     static Path line(Vec2 a, Vec2 b);
     static Path circle(Vec2 c, double r);
@@ -80,6 +85,10 @@ public:
     static Path ellipseArc(const EllipseFrame& e, double start, double sweep);
     // A spline's pieces; [from, from + span] of them (wrapping round a closed one).
     static Path spline(std::vector<Bezier> pieces, bool closed, double from, double span);
+    // An involute of the circle (c, r), leaving it at angle `base`, unwound from `from` for `span`.
+    static Path involute(Vec2 c, double r, double base, bool clockwise, double from, double span);
+    // How far unwound an involute is where it's `distance` from its centre.
+    static double involuteRoll(double r, double distance);
 
     // What the path is made of (for drawing and export).
     Vec2 a, b;                // line
@@ -90,13 +99,15 @@ public:
     EllipseFrame ellipseShape;
     std::vector<Bezier> pieces;  // spline: the whole curve's
     bool closedSpline = false;   // spline: the whole curve is closed
+    double baseAngle = 0;        // involute: where it leaves its circle (c, r)
+    bool clockwise = false;      // involute: which way it unwinds
 
 private:
     Kind m_kind = Kind::Line;
     Vec2 splineAt(double u, bool derivative) const;
 };
 
-// The path of a curve (line, circle, arc, ellipse, elliptical arc or spline).
+// The path of a curve (line, circle, arc, ellipse, elliptical arc, spline or involute).
 Path pathOf(const Sketch& sketch, Id curve);
 
 // A box the curve lies in (not always the tightest: an ellipse's is its circumscribed circle's,

@@ -82,6 +82,9 @@ double roundRadius(const Sketch& s, Id id)
         const Vec2 c = pos(s, ax[0]), m = pos(s, ax[1]);
         return std::hypot(m.x - c.x, m.y - c.y);
     }
+    if (const auto* iv = std::get_if<Involute>(&e.geom)) {  // (its base circle's)
+        return norm(sub(pos(s, iv->base), pos(s, iv->center)));
+    }
     return s.arcRadius(id);
 }
 
@@ -93,6 +96,9 @@ Vec2 roundCenter(const Sketch& s, Id id)
     }
     if (s.isElliptic(id)) {
         return pos(s, s.ellipseAxes(id)[0]);
+    }
+    if (const auto* iv = std::get_if<Involute>(&e.geom)) {
+        return pos(s, iv->center);
     }
     return pos(s, std::get<Arc>(e.geom).center);
 }

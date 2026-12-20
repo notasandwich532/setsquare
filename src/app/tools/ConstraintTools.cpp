@@ -426,6 +426,7 @@ std::optional<DimensionTool::Candidate> DimensionTool::candidateFor(const Sketch
                 }
                 return Candidate{ConstraintType::Radius, {a}};
             }
+            case EntityKind::Involute: return Candidate{ConstraintType::Radius, {a}};  // (its base circle's)
             case EntityKind::Spline: return std::nullopt;
         }
     }

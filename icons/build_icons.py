@@ -448,6 +448,22 @@ def icon_spline_control():
     return finish("spline_control")
 
 
+def icon_involute():
+    """A grey involute unwound from a dashed circle; blue clicks at the centre, where it leaves
+    the circle, and its end."""
+    start()
+    iv = stroke(s.involute((9.5, 6.5), (15, 6.5), 15.5), GREY)
+    pin(iv.center, 9.5, 6.5)
+    pin(iv.base, 15, 6.5)
+    s.distance(iv.center, iv.end, value=15.5)
+    ring = stroke(s.circle(iv.center, 5.5), GREY, width=THIN, dash="dashed")
+    s.radius(ring, value=5.5)
+    marker(iv.center, size=1.2)
+    for p in (iv.base, iv.end):
+        marker(p)
+    return finish("involute")
+
+
 def icon_rectangle():
     start()
     r = stroke(s.rectangle((3, 5), (21, 19)), GREY)
@@ -1254,7 +1270,7 @@ ICONS = {
 }
 ICONS.update({
     f.__name__.removeprefix("icon_"): f
-    for f in [icon_select, icon_text, icon_project, icon_ellipse, icon_spline, icon_spline_control, icon_line, icon_point, icon_rectangle, icon_rectangle_3point, icon_rectangle_center, icon_circle,
+    for f in [icon_select, icon_text, icon_project, icon_ellipse, icon_spline, icon_spline_control, icon_involute, icon_line, icon_point, icon_rectangle, icon_rectangle_3point, icon_rectangle_center, icon_circle,
               icon_circle_2point, icon_circle_3point, icon_circle_tangent2, icon_circle_tangent3, icon_arc, icon_arc3,
               icon_arc_tangent, icon_polygon_inscribed, icon_polygon_circumscribed, icon_polygon_edge, icon_slot,
               icon_slot_overall, icon_slot_center_point, icon_arc_slot, icon_arc_slot_3point, icon_trim,

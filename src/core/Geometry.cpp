@@ -139,7 +139,8 @@ double distanceTo(const Sketch& sketch, Id id, Vec2 p)
         }
         case EntityKind::Ellipse:
         case EntityKind::EllipseArc:
-        case EntityKind::Spline: return curve::pathOf(sketch, id).distance(p);
+        case EntityKind::Spline:
+        case EntityKind::Involute: return curve::pathOf(sketch, id).distance(p);
     }
     return std::numeric_limits<double>::infinity();
 }
@@ -181,7 +182,8 @@ Vec2 closestPoint(const Sketch& sketch, Id id, Vec2 p)
         }
         case EntityKind::Ellipse:
         case EntityKind::EllipseArc:
-        case EntityKind::Spline: return curve::pathOf(sketch, id).closest(p);
+        case EntityKind::Spline:
+        case EntityKind::Involute: return curve::pathOf(sketch, id).closest(p);
     }
     return p;
 }
@@ -216,7 +218,8 @@ Id pick(const Sketch& sketch, Vec2 p, const PickOptions& options)
         }
         // A spline or ellipse whose box is out of reach can't be near (finding how near it is
         // takes long; there can be thousands of them in an imported drawing).
-        if (e.kind() == EntityKind::Ellipse || e.kind() == EntityKind::EllipseArc || e.kind() == EntityKind::Spline) {
+        if (e.kind() == EntityKind::Ellipse || e.kind() == EntityKind::EllipseArc || e.kind() == EntityKind::Spline
+            || e.kind() == EntityKind::Involute) {
             const auto [x0, y0, x1, y1] = curve::box(sketch, id);
             const double reach = curveDist + same;
             if (p.x < x0 - reach || p.x > x1 + reach || p.y < y0 - reach || p.y > y1 + reach) {
@@ -301,6 +304,7 @@ std::vector<Vec2> sample(const Sketch& sketch, Id id, int segments)
             out = path.sample(0, path.end(), std::max(segments, static_cast<int>(std::ceil(path.end() * 16))));
             break;
         }
+        case EntityKind::Involute: out = curve::pathOf(sketch, id).polyline(std::max(4, segments / 4)); break;
     }
     return out;
 }

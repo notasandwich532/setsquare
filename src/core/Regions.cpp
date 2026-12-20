@@ -451,9 +451,11 @@ Arrangement::Arrangement(const Sketch& s, Id layer, double arcStep)
             }
             std::vector<Vec2> pts;
             // (splines: a parameter unit is a whole Bezier piece, about a quarter turn's worth)
-            const double perUnit = c.kind == Curve::Kind::Other && c.path.kind() == curve::Path::Kind::Spline
-                ? (std::numbers::pi / 2) / arcStep
-                : 1.0 / arcStep;
+            // (involutes: an angle unwound turns it as much, but it bends sharply near its circle)
+            const bool other = c.kind == Curve::Kind::Other;
+            const double perUnit = other && c.path.kind() == curve::Path::Kind::Spline ? (std::numbers::pi / 2) / arcStep
+                : other && c.path.kind() == curve::Path::Kind::Involute                ? 3.0 / arcStep
+                                                                                       : 1.0 / arcStep;
             const int n = c.kind == Curve::Kind::Line ? 1 : std::max(2, static_cast<int>(std::ceil((t1 - t0) * perUnit)));
             for (int k = 0; k <= n; ++k) {
                 pts.push_back(c.at(t0 + (t1 - t0) * k / n));

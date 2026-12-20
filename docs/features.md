@@ -98,8 +98,15 @@ the other axis.
 |---|---|
 | <img src="../icons/spline.svg" width="24" alt=""> **Fit Point Spline** | A smooth curve through the points you click. |
 | <img src="../icons/spline_control.svg" width="24" alt=""> **Control Point Spline** | A smooth curve pulled towards the points you click. |
+| <img src="../icons/involute.svg" width="24" alt=""> **Involute** | The involute of a circle (a gear tooth's flank): click the circle's centre, where it leaves the circle, then how far out it goes. It unwinds towards that click. |
 
-Enter or double-click finishes; click the first point to close it; Backspace takes the last point back.
+Enter or double-click finishes a spline; click the first point to close it; Backspace takes the last point back.
+
+An involute is exact, not an approximation: its end is kept on it as you drag, its **base
+radius** can be dimensioned (a radius on it), and it trims, breaks, fillets, offsets, mirrors
+(unwinding the other way) and fills like the other curves. Trimmed where it meets a circle
+outside its own (a gear's root circle), it starts there. SVG and DXF have no involutes, so it's
+exported as Bézier curves or a spline that keeps within about a millionth of its base radius.
 
 ### <img src="../icons/polygon_circumscribed.svg" width="24" alt=""> Polygons
 

@@ -129,6 +129,9 @@ struct EllipseH : Item
 {};
 struct EllipseArcH : Item
 {};
+struct InvoluteH : Item
+{
+};
 struct SplineH : Item
 {};
 struct ConstraintH : Item
@@ -239,6 +242,7 @@ py::object wrap(Id id)
         case EntityKind::Ellipse: return py::cast(EllipseH{{id}});
         case EntityKind::EllipseArc: return py::cast(EllipseArcH{{id}});
         case EntityKind::Spline: return py::cast(SplineH{{id}});
+        case EntityKind::Involute: return py::cast(InvoluteH{{id}});
     }
     return py::none();
 }
@@ -1419,6 +1423,27 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         });
     entityProps(spline);
 
+    py::class_<InvoluteH, Item> involute(m, "Involute");
+    involute.def_property_readonly("center", [](const InvoluteH& v) { entity(v.id); return wrap(sketch().involute(v.id).center); })
+        .def_property_readonly("base", [](const InvoluteH& v) { entity(v.id); return wrap(sketch().involute(v.id).base); },
+                               "The point on its base circle where it leaves it (its radius and direction).")
+        .def_property_readonly("start", [](const InvoluteH& v) { entity(v.id); return wrap(sketch().involute(v.id).first()); },
+                               "Where it starts: its base point, or a trimmed piece's start.")
+        .def_property_readonly("end", [](const InvoluteH& v) { entity(v.id); return wrap(sketch().involute(v.id).end); })
+        .def_property_readonly("clockwise", [](const InvoluteH& v) { entity(v.id); return sketch().involute(v.id).clockwise; },
+                               "Which way it unwinds round its circle.")
+        .def_property_readonly("base_radius", [](const InvoluteH& v) { entity(v.id); return core::curve::pathOf(sketch(), v.id).r; })
+        .def_property_readonly("length", [](const InvoluteH& v) { entity(v.id); return core::curve::pathOf(sketch(), v.id).length(); })
+        .def("__repr__", [](const InvoluteH& v) {
+            if (!sketch().hasEntity(v.id)) {
+                return "<Involute " + std::to_string(v.id) + " (deleted)>";
+            }
+            const core::curve::Path p = core::curve::pathOf(sketch(), v.id);
+            return "<Involute " + itemName(v.id) + " base r=" + fmt(p.r) + (sketch().involute(v.id).clockwise ? ", clockwise" : "")
+                + ">";
+        });
+    entityProps(involute);
+
     py::class_<ConstraintH, Item>(m, "Constraint")
         .def_property_readonly("type", [](const ConstraintH& c) {
             return Editor::function(constraintOf(c.id).type).toStdString();
@@ -2016,6 +2041,10 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         .def_property_readonly("lines", listOf(EntityKind::Line))
         .def_property_readonly("circles", listOf(EntityKind::Circle))
         .def_property_readonly("arcs", listOf(EntityKind::Arc))
+        .def_property_readonly("ellipses", listOf(EntityKind::Ellipse))
+        .def_property_readonly("ellipse_arcs", listOf(EntityKind::EllipseArc))
+        .def_property_readonly("splines", listOf(EntityKind::Spline))
+        .def_property_readonly("involutes", listOf(EntityKind::Involute))
         .def_property_readonly("constraints", [](const SketchH&) {
             std::vector<Id> ids;
             for (const auto& [id, c] : sketch().constraints()) {
@@ -2088,6 +2117,44 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             }));
         }, py::arg("center"), py::arg("major"), py::arg("minor"), py::arg("start"), py::arg("end"),
            "Part of an ellipse, counter-clockwise from start to end (both kept on it).")
+        .def("involute", [](const SketchH&, py::handle center, py::handle base, py::handle end, bool clockwise,
+                            py::handle start) {
+            return wrap(editReturningId("Involute", [&](Editor& ed) {
+                const Id c = pointArg(ed, center);
+                const Id b = pointArg(ed, base);
+                // A number or (x, y): the point of it that far from its centre (as far as there).
+                auto onIt = [&](py::handle h) {
+                    if (py::isinstance<Item>(h)) {
+                        return pointArg(ed, h);
+                    }
+                    const core::Point& pc = ed.sketch().point(c);
+                    const core::Point& pb = ed.sketch().point(b);
+                    const double r = std::hypot(pb.x - pc.x, pb.y - pc.y);
+                    double distance = 0;
+                    if (py::isinstance<py::float_>(h) || py::isinstance<py::int_>(h)) {
+                        distance = h.cast<double>();
+                    }
+                    else {
+                        const core::Vec2 v = vecArg(h);
+                        distance = std::hypot(v.x - pc.x, v.y - pc.y);
+                    }
+                    if (!(r > 0) || distance < r) {
+                        throw core::SketchError("involute: its ends are outside its base circle (radius " + fmt(r) + ")");
+                    }
+                    const core::curve::Path p = core::curve::Path::involute({pc.x, pc.y}, r, std::atan2(pb.y - pc.y, pb.x - pc.x),
+                                                                            clockwise, 0.0, 0.0);
+                    const core::Vec2 at = p.at(core::curve::Path::involuteRoll(r, distance));
+                    return ed.point(at.x, at.y);
+                };
+                const Id e = onIt(end);
+                const Id s0 = start.is_none() ? kNoId : onIt(start);
+                return ed.involute(c, b, e, clockwise, s0);
+            }));
+        }, py::arg("center"), py::arg("base"), py::arg("end"), py::arg("clockwise") = false, py::arg("start") = py::none(),
+           "The involute of a circle (a gear tooth's flank): its centre, and `base` on the circle (its radius, the "
+           "base radius, and where it leaves it). It unwinds counter-clockwise round the circle (clockwise=True: the "
+           "other way) out to `end`; trimmed, it starts at `start` instead. `end` and `start`: points (kept on it), or "
+           "a distance from the centre or an (x, y), for the point of it that far out.")
         .def("spline", [](const SketchH&, py::handle pointsArg, const std::string& kind, bool closed) {
             core::SplineKind k;
             if (!core::splineKindFromString(kind, k)) {

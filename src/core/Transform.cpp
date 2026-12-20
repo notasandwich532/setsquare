@@ -327,6 +327,11 @@ std::map<Id, Id> copy(const Sketch& from, Sketch& to, const std::vector<Id>& sel
                                : to.addEllipseArc(map.at(ea->center), map.at(ea->major), map.at(ea->minor),
                                                   map.at(ea->start), map.at(ea->end));
         }
+        else if (const auto* iv = std::get_if<Involute>(&e.geom)) {
+            // (mirrored, it unwinds the other way)
+            made = to.addInvolute(map.at(iv->center), map.at(iv->base), map.at(iv->end), iv->clockwise != t.mirrors(),
+                                  iv->isPiece() ? map.at(iv->start) : kNoId);
+        }
         else if (const auto* sp = std::get_if<Spline>(&e.geom)) {
             Spline copied = *sp;
             for (Id& p : copied.points) {
@@ -555,7 +560,8 @@ std::map<Id, Id> mirror(Sketch& s, const std::vector<Id>& selection, Id line)
             }
             made = s.addArc(map.at(arc->center), map.at(arc->end), map.at(arc->start));
         }
-        else if (std::get_if<Ellipse>(&e.geom) || std::get_if<EllipseArc>(&e.geom) || std::get_if<Spline>(&e.geom)) {
+        else if (std::get_if<Ellipse>(&e.geom) || std::get_if<EllipseArc>(&e.geom) || std::get_if<Spline>(&e.geom)
+                 || std::get_if<Involute>(&e.geom)) {
             const std::vector<Id> own = s.definingPoints(id);
             if (std::ranges::all_of(own, [&](Id p) { return map.at(p) == p; })) {
                 continue;  // lies on the mirror line
@@ -566,6 +572,10 @@ std::map<Id, Id> mirror(Sketch& s, const std::vector<Id>& selection, Id line)
             else if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
                 made = s.addEllipseArc(map.at(ea->center), map.at(ea->major), map.at(ea->minor), map.at(ea->end),
                                        map.at(ea->start));
+            }
+            else if (const auto* iv = std::get_if<Involute>(&e.geom)) {
+                made = s.addInvolute(map.at(iv->center), map.at(iv->base), map.at(iv->end), !iv->clockwise,
+                                     iv->isPiece() ? map.at(iv->start) : kNoId);
             }
             else {
                 Spline copied = std::get<Spline>(e.geom);

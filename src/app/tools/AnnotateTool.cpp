@@ -529,7 +529,7 @@ std::optional<DrawnDimension> AnnotateTool::candidate(const std::vector<Id>& pic
                 return std::nullopt;
             }
             const core::EntityKind e = s.entity(picks[0]).kind();
-            if (e == core::EntityKind::Line || e == core::EntityKind::Spline) {
+            if (e == core::EntityKind::Line || e == core::EntityKind::Spline || e == core::EntityKind::Involute) {
                 return std::nullopt;
             }
             d.refs = picks;

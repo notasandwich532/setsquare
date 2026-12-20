@@ -41,6 +41,7 @@ public:
     core::Id arc(core::Id center, core::Id start, core::Id end);
     core::Id ellipse(core::Id center, core::Id major, core::Id minor);
     core::Id ellipseArc(core::Id center, core::Id major, core::Id minor, core::Id start, core::Id end);
+    core::Id involute(core::Id center, core::Id base, core::Id end, bool clockwise = false, core::Id start = core::kNoId);
     core::Id spline(const std::vector<core::Id>& points, core::SplineKind kind, bool closed);
 
     // Composite shapes (see core/Builders.h); each records as one Python call.

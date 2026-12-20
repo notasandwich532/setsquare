@@ -125,7 +125,8 @@ bool closedCurve(const Sketch& s, Id curve)
 bool curvy(const Sketch& s, Id curve)
 {
     const EntityKind k = s.entity(curve).kind();
-    return k == EntityKind::Ellipse || k == EntityKind::EllipseArc || k == EntityKind::Spline;
+    return k == EntityKind::Ellipse || k == EntityKind::EllipseArc || k == EntityKind::Spline
+        || k == EntityKind::Involute;
 }
 
 // A curve's ends, in the order its path runs (a line's p1/p2, an arc's start/end, a spline's
@@ -141,6 +142,11 @@ std::optional<std::pair<Id, Id>> endsOf(const Sketch& s, Id curve)
     }
     if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
         return std::pair{ea->start, ea->end};
+    }
+    if (const auto* iv = std::get_if<Involute>(&e.geom)) {  // (in the order its path runs)
+        const Vec2 first = curve::pathOf(s, curve).at(0);
+        return norm(at(s, iv->first()) - first) <= norm(at(s, iv->end) - first) ? std::pair{iv->first(), iv->end}
+                                                                                 : std::pair{iv->end, iv->first()};
     }
     if (const auto* sp = std::get_if<Spline>(&e.geom); sp && !closedCurve(s, curve)) {
         if (!sp->isPiece()) {
@@ -166,7 +172,11 @@ int offsetPieces(const curve::Path& path)
 // The point at distance d from a path, on its left (sign +1) or right (-1), at parameter u.
 Vec2 offsetAt(const curve::Path& path, double u, double sign, double d)
 {
-    return path.at(u) + (sign * d) * left(unit(path.derivative(u)));
+    Vec2 along = path.derivative(u);
+    if (norm(along) < 1e-12) {  // (an involute where it leaves its circle: its direction just after)
+        along = path.derivative(u + 1e-6 * std::max(1.0, path.end()));
+    }
+    return path.at(u) + (sign * d) * left(unit(along));
 }
 
 struct Step

@@ -305,6 +305,17 @@ json entityToJson(const Entity& e)
                 j["start"] = g.start;
                 j["end"] = g.end;
             }
+            else if constexpr (std::is_same_v<T, Involute>) {
+                j["center"] = g.center;
+                j["base"] = g.base;
+                j["end"] = g.end;
+                if (g.clockwise) {
+                    j["clockwise"] = true;
+                }
+                if (g.isPiece()) {
+                    j["start"] = g.start;
+                }
+            }
             else if constexpr (std::is_same_v<T, Spline>) {
                 j["points"] = g.points;
                 j["kind"] = toString(g.kind);
@@ -356,6 +367,10 @@ Entity entityFromJson(const json& j)
     else if (type == "ellipse_arc") {
         e.geom = EllipseArc{j.at("center").get<Id>(), j.at("major").get<Id>(), j.at("minor").get<Id>(),
                             j.at("start").get<Id>(), j.at("end").get<Id>()};
+    }
+    else if (type == "involute") {
+        e.geom = Involute{j.at("center").get<Id>(), j.at("base").get<Id>(), j.at("end").get<Id>(),
+                          j.value("clockwise", false), j.value("start", kNoId)};
     }
     else if (type == "spline") {
         Spline sp;

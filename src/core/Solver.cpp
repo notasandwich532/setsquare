@@ -443,6 +443,9 @@ struct Solver::Impl
             key.assign(ax.begin(), ax.end());
             key.push_back(0);
         }
+        else if (const auto* iv = std::get_if<Involute>(&sketch.entity(curve).geom)) {
+            key = {iv->center, iv->base, iv->clockwise ? Id{4} : Id{3}};
+        }
         else {
             const Spline& sp = sketch.spline(curve);
             key = sp.points;
@@ -564,6 +567,9 @@ struct Solver::Impl
             }
             if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
                 return {ea->start, ea->end};
+            }
+            if (const auto* iv = std::get_if<Involute>(&e.geom)) {
+                return {iv->first(), iv->end};
             }
             if (const auto* sp = std::get_if<Spline>(&e.geom)) {
                 if (sp->isPiece()) {
@@ -939,6 +945,15 @@ void Solver::Impl::build(const Sketch& sketch)
                 }
             }
         }
+        if (const auto* iv = std::get_if<Involute>(&e.geom)) {
+            // Its end (and a piece's start) on it: its base point is where it leaves its circle.
+            if (!inOneGroup({iv->center, iv->base, iv->end, iv->first()})) {
+                addPointOnCurve(sketch, iv->end, id, kInternalTag);
+                if (iv->isPiece()) {
+                    addPointOnCurve(sketch, iv->start, id, kInternalTag);
+                }
+            }
+        }
         if (const auto* sp = std::get_if<Spline>(&e.geom); sp && sp->isPiece()) {
             // (not an end that's on the curve already: a point it passes through, or its own end;
             // nor one held in a group with the spline, which keeps it there)
@@ -1070,6 +1085,22 @@ Solver::Impl::CurveModel Solver::Impl::model(const Sketch& sketch, Id id)
             };
             break;
         }
+        case EntityKind::Involute: {
+            // The whole curve (from its circle; as far as its end, to look along it: points on it
+            // may be beyond that).
+            const Involute& iv = sketch.involute(id);
+            take(iv.center);
+            take(iv.base);
+            take(iv.end);
+            const bool cw = iv.clockwise;
+            m.build = [cw](const double* v) {
+                const Vec2 c{v[0], v[1]}, b{v[2] - v[0], v[3] - v[1]};
+                const double r = std::max(std::hypot(b.x, b.y), 1e-12);
+                return curve::Path::involute(c, r, std::atan2(b.y, b.x), cw, 0.0,
+                                             curve::Path::involuteRoll(r, std::hypot(v[4] - v[0], v[5] - v[1])));
+            };
+            break;
+        }
         case EntityKind::Point: throw SketchError("not a curve");
     }
     return m;
@@ -1078,6 +1109,20 @@ Solver::Impl::CurveModel Solver::Impl::model(const Sketch& sketch, Id id)
 Solver::Impl::CurveModel Solver::Impl::pathModel(const Sketch& sketch, Id id)
 {
     CurveModel m = model(sketch, id);
+    if (const auto* iv = std::get_if<Involute>(&sketch.entity(id).geom); iv && iv->isPiece()) {
+        // (as curve::pathOf: from the nearer its circle of its ends to the other)
+        m.params.push_back(points.at(iv->start).x);
+        m.params.push_back(points.at(iv->start).y);
+        m.build = [whole = m.build](const double* v) {
+            curve::Path p = whole(v);
+            const double u0 = curve::Path::involuteRoll(p.r, std::hypot(v[6] - v[0], v[7] - v[1]));
+            const double u1 = p.sweep;
+            p.start = std::min(u0, u1);
+            p.sweep = std::abs(u1 - u0);
+            return p;
+        };
+        return m;
+    }
     const auto* sp = std::get_if<Spline>(&sketch.entity(id).geom);
     if (!sp || !sp->isPiece()) {
         return m;
@@ -1241,6 +1286,9 @@ bool Solver::Impl::impliedByArcs(const Sketch& sketch, const Constraint& c)
         if (const auto* ea = std::get_if<EllipseArc>(&on.geom); ea && (ea->start == p || ea->end == p)) {
             return true;
         }
+        if (const auto* iv = std::get_if<Involute>(&on.geom); iv && (iv->base == p || iv->start == p || iv->end == p)) {
+            return true;
+        }
         if (sketch.isElliptic(c.refs[1])) {
             const std::array<Id, 3> ax = sketch.ellipseAxes(c.refs[1]);
             if (p == ax[1] || p == ax[2]) {
@@ -1385,7 +1433,8 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
                 case EntityKind::Arc: sys.addConstraintPointOnArc(pt(r[0]), arcs.at(r[1]), tag); break;
                 case EntityKind::Ellipse:
                 case EntityKind::EllipseArc:
-                case EntityKind::Spline: addPointOnCurve(sketch, r[0], r[1], tag); break;  // (once)
+                case EntityKind::Spline:
+                case EntityKind::Involute: addPointOnCurve(sketch, r[0], r[1], tag); break;  // (once)
             }
             break;
 
@@ -1581,6 +1630,10 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
                 const std::array<Id, 3> ax = sketch.ellipseAxes(r[0]);
                 sys.addConstraintP2PDistance(pt(ax[0]), pt(ax[1]), slot(c.id, c.value, same), tag);
             }
+            else if (kind(0) == EntityKind::Involute) {  // its base circle's
+                const Involute& iv = sketch.involute(r[0]);
+                sys.addConstraintP2PDistance(pt(iv.center), pt(iv.base), slot(c.id, c.value, same), tag);
+            }
             else if (kind(0) == EntityKind::Circle) {
                 sys.addConstraintCircleRadius(circles.at(r[0]), slot(c.id, c.value, same), tag);
             }
@@ -1593,6 +1646,10 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
             if (sketch.isElliptic(r[0])) {  // the major axis
                 const std::array<Id, 3> ax = sketch.ellipseAxes(r[0]);
                 sys.addConstraintP2PDistance(pt(ax[0]), pt(ax[1]), slot(c.id, c.value, [](double v) { return v / 2; }), tag);
+            }
+            else if (kind(0) == EntityKind::Involute) {  // its base circle's
+                const Involute& iv = sketch.involute(r[0]);
+                sys.addConstraintP2PDistance(pt(iv.center), pt(iv.base), slot(c.id, c.value, [](double v) { return v / 2; }), tag);
             }
             else if (kind(0) == EntityKind::Circle) {
                 sys.addConstraintCircleDiameter(circles.at(r[0]), slot(c.id, c.value, same), tag);
@@ -1712,6 +1769,16 @@ void Solver::Impl::addPattern(const Sketch& sketch, const Constraint& c)
                     reducedBy[end] = a.center;
                 }
             }
+            else if (kind == EntityKind::Involute) {
+                // Its end is on the (copied) curve: placed by its direction from the centre.
+                const Involute& iv = sketch.involute(copy);
+                for (Id end : {iv.end, iv.start}) {
+                    if (end != kNoId) {
+                        ++reduced[end];
+                        reducedBy[end] = iv.center;
+                    }
+                }
+            }
             else if (kind == EntityKind::Spline) {
                 // A piece's ends are on its (copied) curve: likewise, by direction from its first point.
                 const Spline& sp = sketch.spline(copy);
@@ -1803,6 +1870,13 @@ void Solver::Impl::addOffsetSide(const Sketch& sketch, const Constraint& c, cons
         if (const auto* ea = std::get_if<EllipseArc>(&e.geom)) {
             return {ea->start, ea->end};
         }
+        if (const auto* iv = std::get_if<Involute>(&e.geom)) {  // (in the order its path runs)
+            const Vec2 first = curve::pathOf(sketch, curve).at(0);
+            const Vec2 s0 = pos(points.at(iv->first())), s1 = pos(points.at(iv->end));
+            return std::hypot(s0.x - first.x, s0.y - first.y) <= std::hypot(s1.x - first.x, s1.y - first.y)
+                ? std::array<Id, 2>{iv->first(), iv->end}
+                : std::array<Id, 2>{iv->end, iv->first()};
+        }
         if (const auto* sp = std::get_if<Spline>(&e.geom)) {
             if (!sp->isPiece()) {
                 return {sp->points.front(), sp->points.back()};
@@ -1819,7 +1893,8 @@ void Solver::Impl::addOffsetSide(const Sketch& sketch, const Constraint& c, cons
     // Ellipses and splines: their offsets are splines through points kept at the distance.
     auto curvy = [&](size_t i) {
         const EntityKind k = sketch.entity(refs.sources[i]).kind();
-        return k == EntityKind::Ellipse || k == EntityKind::EllipseArc || k == EntityKind::Spline;
+        return k == EntityKind::Ellipse || k == EntityKind::EllipseArc || k == EntityKind::Spline
+            || k == EntityKind::Involute;
     };
     auto closedCurvy = [&](size_t i) {
         const Entity& e = sketch.entity(refs.sources[i]);

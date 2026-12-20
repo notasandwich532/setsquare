@@ -284,6 +284,7 @@ void SketchView::setTool(ToolKind kind)
         case ToolKind::Ellipse: m_tool = std::make_unique<EllipseTool>(*this); break;
         case ToolKind::SplineFit: m_tool = std::make_unique<SplineTool>(*this, core::SplineKind::Fit); break;
         case ToolKind::SplineControl: m_tool = std::make_unique<SplineTool>(*this, core::SplineKind::Control); break;
+        case ToolKind::Involute: m_tool = std::make_unique<InvoluteTool>(*this); break;
         case ToolKind::Dimension: m_tool = std::make_unique<DimensionTool>(*this); break;
         case ToolKind::Measure: m_tool = std::make_unique<MeasureTool>(*this); break;
         case ToolKind::Annotate: m_tool = std::make_unique<AnnotateTool>(*this); break;
@@ -948,6 +949,13 @@ const std::map<core::Id, std::optional<core::regions::Region>>& SketchView::fill
                     mix(g.minor);
                     mix(g.start);
                     mix(g.end);
+                }
+                else if constexpr (std::is_same_v<G, core::Involute>) {
+                    mix(g.center);
+                    mix(g.base);
+                    mix(g.end);
+                    mix(g.start);
+                    mix(g.clockwise ? 1 : 0);
                 }
                 else {
                     for (core::Id p : g.points) {
@@ -2290,7 +2298,7 @@ QPainterPath SketchView::curvePath(const core::Sketch& sketch, core::Id curve) c
 {
     const core::curve::Path p = core::curve::pathOf(sketch, curve);
     QPainterPath out;
-    if (p.kind() == core::curve::Path::Kind::Spline) {
+    if (p.kind() == core::curve::Path::Kind::Spline || p.kind() == core::curve::Path::Kind::Involute) {
         const std::vector<core::curve::Bezier> pieces = p.beziers();
         for (size_t i = 0; i < pieces.size(); ++i) {
             const auto& q = pieces[i].p;
@@ -2477,7 +2485,8 @@ void SketchView::drawSketch(QPainter& painter, core::Id only) const
             case core::EntityKind::Arc: drawArcPath(painter, core::arcShape(sketch, id)); break;
             case core::EntityKind::Ellipse:
             case core::EntityKind::EllipseArc:
-            case core::EntityKind::Spline: painter.drawPath(curvePath(sketch, id)); break;
+            case core::EntityKind::Spline:
+            case core::EntityKind::Involute: painter.drawPath(curvePath(sketch, id)); break;
         }
     };
     // Roughly where a curve is on screen (at least all of it; quick to find), if it's one.
@@ -2527,6 +2536,10 @@ void SketchView::drawSketch(QPainter& painter, core::Id only) const
                     return std::nullopt;
                 }
                 return QRectF(QPointF(x0, y0), QPointF(x1, y1));
+            }
+            case core::EntityKind::Involute: {
+                const auto [x0, y0, x1, y1] = core::curve::box(sketch, id);
+                return QRectF(toScreen({x0, y0}), toScreen({x1, y1})).normalized();
             }
             case core::EntityKind::Point: break;
         }
@@ -2908,6 +2921,7 @@ void SketchView::drawPreviewSketch(QPainter& painter, const core::Sketch& sketch
             case core::EntityKind::Ellipse:
             case core::EntityKind::EllipseArc:
             case core::EntityKind::Spline:
+            case core::EntityKind::Involute:
                 try {
                     painter.drawPath(curvePath(sketch, e.id));
                     if (e.kind() == core::EntityKind::Spline) {

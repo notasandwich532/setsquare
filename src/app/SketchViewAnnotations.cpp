@@ -391,7 +391,8 @@ std::vector<SketchView::Annotation> SketchView::layoutAnnotations() const
             }
             case core::EntityKind::Ellipse:
             case core::EntityKind::EllipseArc:
-            case core::EntityKind::Spline: {
+            case core::EntityKind::Spline:
+            case core::EntityKind::Involute: {
                 // Beside the middle of the curve, stacked along it.
                 const core::curve::Path p = core::curve::pathOf(s, entity);
                 const double mid = p.end() / 2;

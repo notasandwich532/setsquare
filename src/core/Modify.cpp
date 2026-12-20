@@ -140,6 +140,7 @@ Geo geoOf(const Sketch& s, Id id)
         case EntityKind::Ellipse:
         case EntityKind::EllipseArc:
         case EntityKind::Spline:
+        case EntityKind::Involute:
             g.kind = Geo::Kind::Other;
             g.path = curve::pathOf(s, id);
             break;
@@ -434,6 +435,37 @@ Id splitSpline(Sketch& s, Id spline, const Cut& cut)
     s.copyStroke(spline, added);
     return added;
 }
+
+// An involute's ends in the order its path runs (out from its circle).
+std::pair<Id, Id> involuteEnds(const Sketch& s, Id id)
+{
+    const Involute& iv = s.involute(id);
+    const Vec2 first = curve::pathOf(s, id).at(0);
+    return dist(pos(s, iv.first()), first) <= dist(pos(s, iv.end), first) ? std::pair{iv.first(), iv.end}
+                                                                            : std::pair{iv.end, iv.first()};
+}
+
+// Moves an end of an involute to `point` (on it). From its base point: it starts there instead
+// (a piece of it), the base point staying where it leaves its circle.
+void setInvoluteEnd(Sketch& s, Id id, Id old, Id point)
+{
+    Involute& iv = std::get<Involute>(s.entity(id).geom);
+    (iv.end == old ? iv.end : iv.start) = point;
+}
+
+// Splits an involute at a crossing: `id` keeps its first end..cut, the returned new piece is
+// cut..last end.
+Id splitInvolute(Sketch& s, Id id, const Cut& cut)
+{
+    const auto [first, last] = involuteEnds(s, id);
+    const Id p = pointOn(s, cut.at, cut.cutter, id);
+    const Involute iv = s.involute(id);
+    const Id added = s.addInvolute(iv.center, iv.base, last, iv.clockwise, p);
+    s.entity(added).construction = s.entity(id).construction;
+    s.copyStroke(id, added);
+    setInvoluteEnd(s, id, last, p);
+    return added;
+}
 }  // namespace
 
 std::vector<Vec2> intersections(const Sketch& s, Id a, Id b)
@@ -561,6 +593,23 @@ void trim(Sketch& s, Id curve, Vec2 near)
                     splitEllipseArc(s, curve, *sp.hi);
                     const Id cutEnd = s.ellipseArc(curve).end;
                     s.rebindPoint(curve, cutEnd, pointOn(s, sp.lo->at, sp.lo->cutter, curve));
+                }
+                break;
+            }
+            if (kind == EntityKind::Involute) {
+                const auto [first, last] = involuteEnds(s, curve);
+                if (!sp.lo) {
+                    setInvoluteEnd(s, curve, first, pointOn(s, sp.hi->at, sp.hi->cutter, curve));
+                    s.removeIfUnused(first);
+                }
+                else if (!sp.hi) {
+                    setInvoluteEnd(s, curve, last, pointOn(s, sp.lo->at, sp.lo->cutter, curve));
+                    s.removeIfUnused(last);
+                }
+                else {
+                    splitInvolute(s, curve, *sp.hi);
+                    const Id cutEnd = involuteEnds(s, curve).second;  // (the tail's start)
+                    setInvoluteEnd(s, curve, cutEnd, pointOn(s, sp.lo->at, sp.lo->cutter, curve));
                 }
                 break;
             }
@@ -710,6 +759,9 @@ std::vector<Id> breakCurve(Sketch& s, Id curve, Vec2 near)
                 rest.end = lo;
                 return {clicked, curve};
             }
+            if (kind == EntityKind::Involute) {
+                return chain(splitInvolute);
+            }
             return kind == EntityKind::EllipseArc ? chain(splitEllipseArc) : chain(splitSpline);
         }
     }
@@ -758,6 +810,14 @@ std::optional<Extension> findCurvyExtension(const Sketch& s, Id curve, Vec2 near
         full = curve::Path::ellipse(own.ellipseShape);
         offset = own.start;
         round = kTwoPi;
+    }
+    else if (e.kind() == EntityKind::Involute) {
+        // Carried on out from its circle (or back towards it, a piece's start).
+        const double reach = own.start + span + std::max(kTwoPi, 2 * (own.start + span));
+        full = own;
+        full.start = 0;
+        full.sweep = reach;
+        offset = own.start;
     }
     else {
         const Spline& sp = s.spline(curve);
@@ -834,6 +894,13 @@ std::optional<Extension> findCurvyExtension(const Sketch& s, Id curve, Vec2 near
             else if (s.isElliptic(curve)) {
                 x.end = atEnd ? s.ellipseArc(curve).end : s.ellipseArc(curve).start;
             }
+            else if (e.kind() == EntityKind::Involute) {
+                const auto [first, last] = involuteEnds(s, curve);
+                if (!atEnd && first == s.involute(curve).base) {
+                    continue;  // (it can't start before its circle)
+                }
+                x.end = atEnd ? last : first;
+            }
             else {
                 const Spline& sp = s.spline(curve);
                 const Vec2 first = own.at(0);
@@ -849,7 +916,8 @@ std::optional<Extension> findCurvyExtension(const Sketch& s, Id curve, Vec2 near
 std::optional<Extension> findExtension(const Sketch& s, Id curve, Vec2 near)
 {
     const Entity& e = s.entity(curve);
-    if (e.kind() == EntityKind::EllipseArc || e.kind() == EntityKind::Spline || e.kind() == EntityKind::Ellipse) {
+    if (e.kind() == EntityKind::EllipseArc || e.kind() == EntityKind::Spline || e.kind() == EntityKind::Ellipse
+        || e.kind() == EntityKind::Involute) {
         return findCurvyExtension(s, curve, near);
     }
     if (e.kind() != EntityKind::Line && e.kind() != EntityKind::Arc) {
@@ -920,7 +988,9 @@ int dropTrivialCoincidences(Sketch& s)
             const Entity& e = s.entity(curve);
             bool end = (e.kind() == EntityKind::Line && (s.line(curve).p1 == p || s.line(curve).p2 == p))
                 || (e.kind() == EntityKind::Arc && (s.arc(curve).start == p || s.arc(curve).end == p))
-                || (e.kind() == EntityKind::EllipseArc && (s.ellipseArc(curve).start == p || s.ellipseArc(curve).end == p));
+                || (e.kind() == EntityKind::EllipseArc && (s.ellipseArc(curve).start == p || s.ellipseArc(curve).end == p))
+                || (e.kind() == EntityKind::Involute
+                    && (s.involute(curve).base == p || s.involute(curve).start == p || s.involute(curve).end == p));
             if (s.isElliptic(curve)) {
                 const std::array<Id, 3> ax = s.ellipseAxes(curve);
                 end = end || p == ax[1] || p == ax[2];
@@ -1023,7 +1093,8 @@ Vec2 touch(const Geo& g, Vec2 c)
 bool curvyCurve(const Sketch& s, Id id)
 {
     const EntityKind k = s.entity(id).kind();
-    return k == EntityKind::Ellipse || k == EntityKind::EllipseArc || k == EntityKind::Spline;
+    return k == EntityKind::Ellipse || k == EntityKind::EllipseArc || k == EntityKind::Spline
+        || k == EntityKind::Involute;
 }
 
 void requireCornerCurves(const Sketch& s, Id a, Id b, const char* what)
@@ -1148,6 +1219,23 @@ Kept keptPiece(Sketch& s, Id curve, Vec2 t, Vec2 away, const char* what)
         piece.start = forward ? tp : first;
         piece.end = forward ? last : tp;
         return {s.addSpline(piece), tp, false};
+    }
+    if (std::get_if<Involute>(&s.entity(curve).geom)) {
+        // Likewise: the rest of it, a piece of the same involute.
+        const curve::Path& p = g.path;
+        const double uT = p.param(t);
+        const bool forward = dot(p.derivative(uT), away) > 0;
+        if ((forward && uT >= p.end() - kParamEps) || (!forward && uT <= kParamEps)) {
+            throw SketchError(std::string(what) + ": too big for this involute");
+        }
+        const auto [first, last] = involuteEnds(s, curve);
+        const Involute iv = s.involute(curve);
+        const Id tp = s.addPoint(t.x, t.y);
+        s.addConstraint(CT::Coincident, {tp, curve});  // stays on the original
+        if (forward) {
+            return {s.addInvolute(iv.center, iv.base, last, iv.clockwise, tp), tp, false};
+        }
+        return {s.addInvolute(iv.center, iv.base, tp, iv.clockwise, first == iv.base ? kNoId : first), tp, false};
     }
     // Arcs run counter-clockwise; carry on that way if that heads away from the corner.
     const Arc a = s.arc(curve);
@@ -1523,14 +1611,15 @@ bool cornerAt(const Sketch& s, Id point, Id& a, Vec2& nearA, Id& b, Vec2& nearB)
                 found.push_back({id, {sh.center.x + sh.radius * std::cos(mid), sh.center.y + sh.radius * std::sin(mid)}});
             }
         }
-        else if (e.kind() == EntityKind::EllipseArc || e.kind() == EntityKind::Spline) {
-            // Elliptical arcs and splines (open ones): their ends, and likewise their middle.
+        else if (e.kind() == EntityKind::EllipseArc || e.kind() == EntityKind::Spline || e.kind() == EntityKind::Involute) {
+            // Elliptical arcs, splines (open ones) and involutes: their ends, and likewise their middle.
             const auto* sp = std::get_if<Spline>(&e.geom);
             if (sp && sp->closed && !sp->isPiece()) {
                 continue;
             }
             const auto [first, last] = sp ? splineEnds(s, id)
-                                          : std::pair{s.ellipseArc(id).start, s.ellipseArc(id).end};
+                : e.kind() == EntityKind::Involute ? involuteEnds(s, id)
+                                                   : std::pair{s.ellipseArc(id).start, s.ellipseArc(id).end};
             if (first == point || last == point) {
                 const curve::Path path = curve::pathOf(s, id);
                 found.push_back({id, path.at(path.end() / 2)});

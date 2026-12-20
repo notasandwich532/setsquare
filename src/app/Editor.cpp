@@ -71,6 +71,7 @@ QString Editor::name(const core::Sketch& s, Id id)
             case core::EntityKind::Ellipse: return QStringLiteral("e%1").arg(id);
             case core::EntityKind::EllipseArc: return QStringLiteral("ea%1").arg(id);
             case core::EntityKind::Spline: return QStringLiteral("sp%1").arg(id);
+            case core::EntityKind::Involute: return QStringLiteral("iv%1").arg(id);
         }
     }
     return QStringLiteral("s[%1]").arg(id);
@@ -155,6 +156,16 @@ Id Editor::ellipseArc(Id center, Id major, Id minor, Id start, Id end)
     log(QStringLiteral("%1 = s.ellipse_arc(%2, %3, %4, %5, %6)")
             .arg(name(m_sketch, id), name(m_sketch, center), name(m_sketch, major), name(m_sketch, minor),
                  name(m_sketch, start), name(m_sketch, end)));
+    return id;
+}
+
+Id Editor::involute(Id center, Id base, Id end, bool clockwise, Id start)
+{
+    const Id id = m_sketch.addInvolute(center, base, end, clockwise, start);
+    log(QStringLiteral("%1 = s.involute(%2, %3, %4%5%6)")
+            .arg(name(m_sketch, id), name(m_sketch, center), name(m_sketch, base), name(m_sketch, end),
+                 clockwise ? QStringLiteral(", clockwise=True") : QString(),
+                 start != core::kNoId ? QStringLiteral(", start=%1").arg(name(m_sketch, start)) : QString()));
     return id;
 }
 

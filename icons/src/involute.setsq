@@ -1,0 +1,825 @@
+{
+  "active_sublayer": 1,
+  "axes": [
+    3,
+    5
+  ],
+  "constraints": [
+    {
+      "id": 13,
+      "refs": [
+        9
+      ],
+      "sublayer": 1,
+      "type": "horizontal"
+    },
+    {
+      "id": 14,
+      "refs": [
+        10
+      ],
+      "sublayer": 1,
+      "type": "vertical"
+    },
+    {
+      "id": 15,
+      "refs": [
+        11
+      ],
+      "sublayer": 1,
+      "type": "horizontal"
+    },
+    {
+      "id": 16,
+      "refs": [
+        12
+      ],
+      "sublayer": 1,
+      "type": "vertical"
+    },
+    {
+      "id": 17,
+      "refs": [
+        9
+      ],
+      "sublayer": 1,
+      "type": "distance",
+      "value": 24.0
+    },
+    {
+      "id": 18,
+      "refs": [
+        12
+      ],
+      "sublayer": 1,
+      "type": "distance",
+      "value": 24.0
+    },
+    {
+      "id": 23,
+      "refs": [
+        1,
+        19
+      ],
+      "sublayer": 1,
+      "type": "horizontalDistance",
+      "value": 9.5
+    },
+    {
+      "id": 24,
+      "refs": [
+        1,
+        19
+      ],
+      "sublayer": 1,
+      "type": "verticalDistance",
+      "value": 6.5
+    },
+    {
+      "id": 25,
+      "refs": [
+        1,
+        20
+      ],
+      "sublayer": 1,
+      "type": "horizontalDistance",
+      "value": 15.0
+    },
+    {
+      "id": 26,
+      "refs": [
+        1,
+        20
+      ],
+      "sublayer": 1,
+      "type": "verticalDistance",
+      "value": 6.5
+    },
+    {
+      "id": 27,
+      "refs": [
+        19,
+        21
+      ],
+      "sublayer": 1,
+      "type": "distance",
+      "value": 15.5
+    },
+    {
+      "id": 29,
+      "refs": [
+        28
+      ],
+      "sublayer": 1,
+      "type": "radius",
+      "value": 5.5
+    },
+    {
+      "id": 38,
+      "refs": [
+        34
+      ],
+      "sublayer": 1,
+      "type": "horizontal"
+    },
+    {
+      "id": 39,
+      "refs": [
+        35
+      ],
+      "sublayer": 1,
+      "type": "vertical"
+    },
+    {
+      "id": 40,
+      "refs": [
+        36
+      ],
+      "sublayer": 1,
+      "type": "horizontal"
+    },
+    {
+      "id": 41,
+      "refs": [
+        37
+      ],
+      "sublayer": 1,
+      "type": "vertical"
+    },
+    {
+      "id": 44,
+      "refs": [
+        19,
+        42
+      ],
+      "sublayer": 1,
+      "type": "midpoint"
+    },
+    {
+      "id": 45,
+      "refs": [
+        34
+      ],
+      "sublayer": 1,
+      "type": "distance",
+      "value": 1.2
+    },
+    {
+      "id": 46,
+      "refs": [
+        35
+      ],
+      "sublayer": 1,
+      "type": "distance",
+      "value": 1.2
+    },
+    {
+      "id": 56,
+      "refs": [
+        52
+      ],
+      "sublayer": 1,
+      "type": "horizontal"
+    },
+    {
+      "id": 57,
+      "refs": [
+        53
+      ],
+      "sublayer": 1,
+      "type": "vertical"
+    },
+    {
+      "id": 58,
+      "refs": [
+        54
+      ],
+      "sublayer": 1,
+      "type": "horizontal"
+    },
+    {
+      "id": 59,
+      "refs": [
+        55
+      ],
+      "sublayer": 1,
+      "type": "vertical"
+    },
+    {
+      "id": 62,
+      "refs": [
+        20,
+        60
+      ],
+      "sublayer": 1,
+      "type": "midpoint"
+    },
+    {
+      "id": 63,
+      "refs": [
+        52
+      ],
+      "sublayer": 1,
+      "type": "distance",
+      "value": 2.5
+    },
+    {
+      "id": 64,
+      "refs": [
+        53
+      ],
+      "sublayer": 1,
+      "type": "distance",
+      "value": 2.5
+    },
+    {
+      "id": 74,
+      "refs": [
+        70
+      ],
+      "sublayer": 1,
+      "type": "horizontal"
+    },
+    {
+      "id": 75,
+      "refs": [
+        71
+      ],
+      "sublayer": 1,
+      "type": "vertical"
+    },
+    {
+      "id": 76,
+      "refs": [
+        72
+      ],
+      "sublayer": 1,
+      "type": "horizontal"
+    },
+    {
+      "id": 77,
+      "refs": [
+        73
+      ],
+      "sublayer": 1,
+      "type": "vertical"
+    },
+    {
+      "id": 80,
+      "refs": [
+        21,
+        78
+      ],
+      "sublayer": 1,
+      "type": "midpoint"
+    },
+    {
+      "id": 81,
+      "refs": [
+        70
+      ],
+      "sublayer": 1,
+      "type": "distance",
+      "value": 2.5
+    },
+    {
+      "id": 82,
+      "refs": [
+        71
+      ],
+      "sublayer": 1,
+      "type": "distance",
+      "value": 2.5
+    }
+  ],
+  "entities": [
+    {
+      "fixed": true,
+      "id": 1,
+      "type": "point",
+      "x": 0.0,
+      "y": 0.0
+    },
+    {
+      "fixed": true,
+      "id": 2,
+      "type": "point",
+      "x": 1.0,
+      "y": 0.0
+    },
+    {
+      "construction": true,
+      "fixed": true,
+      "id": 3,
+      "p1": 1,
+      "p2": 2,
+      "type": "line"
+    },
+    {
+      "fixed": true,
+      "id": 4,
+      "type": "point",
+      "x": 0.0,
+      "y": 1.0
+    },
+    {
+      "construction": true,
+      "fixed": true,
+      "id": 5,
+      "p1": 1,
+      "p2": 4,
+      "type": "line"
+    },
+    {
+      "id": 6,
+      "sublayer": 1,
+      "type": "point",
+      "x": 24.0,
+      "y": 24.0
+    },
+    {
+      "id": 7,
+      "sublayer": 1,
+      "type": "point",
+      "x": 24.0,
+      "y": 0.0
+    },
+    {
+      "id": 8,
+      "sublayer": 1,
+      "type": "point",
+      "x": 0.0,
+      "y": 24.0
+    },
+    {
+      "construction": true,
+      "id": 9,
+      "p1": 1,
+      "p2": 7,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "construction": true,
+      "id": 10,
+      "p1": 7,
+      "p2": 6,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "construction": true,
+      "id": 11,
+      "p1": 6,
+      "p2": 8,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "construction": true,
+      "id": 12,
+      "p1": 8,
+      "p2": 1,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 19,
+      "sublayer": 1,
+      "type": "point",
+      "x": 9.5,
+      "y": 6.5
+    },
+    {
+      "id": 20,
+      "sublayer": 1,
+      "type": "point",
+      "x": 15.0,
+      "y": 6.5
+    },
+    {
+      "id": 21,
+      "sublayer": 1,
+      "type": "point",
+      "x": 11.725143033906148,
+      "y": 21.83945039689033
+    },
+    {
+      "base": 20,
+      "center": 19,
+      "end": 21,
+      "id": 22,
+      "sublayer": 1,
+      "type": "involute"
+    },
+    {
+      "center": 19,
+      "id": 28,
+      "radius": 5.5,
+      "sublayer": 1,
+      "type": "circle"
+    },
+    {
+      "id": 30,
+      "sublayer": 1,
+      "type": "point",
+      "x": 8.9,
+      "y": 5.9
+    },
+    {
+      "id": 31,
+      "sublayer": 1,
+      "type": "point",
+      "x": 10.1,
+      "y": 5.9
+    },
+    {
+      "id": 32,
+      "sublayer": 1,
+      "type": "point",
+      "x": 10.1,
+      "y": 7.1
+    },
+    {
+      "id": 33,
+      "sublayer": 1,
+      "type": "point",
+      "x": 8.9,
+      "y": 7.1
+    },
+    {
+      "id": 34,
+      "p1": 30,
+      "p2": 31,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 35,
+      "p1": 31,
+      "p2": 32,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 36,
+      "p1": 32,
+      "p2": 33,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 37,
+      "p1": 33,
+      "p2": 30,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "construction": true,
+      "id": 42,
+      "p1": 30,
+      "p2": 32,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "construction": true,
+      "id": 43,
+      "p1": 31,
+      "p2": 33,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 48,
+      "sublayer": 1,
+      "type": "point",
+      "x": 13.75,
+      "y": 5.25
+    },
+    {
+      "id": 49,
+      "sublayer": 1,
+      "type": "point",
+      "x": 16.25,
+      "y": 5.25
+    },
+    {
+      "id": 50,
+      "sublayer": 1,
+      "type": "point",
+      "x": 16.25,
+      "y": 7.75
+    },
+    {
+      "id": 51,
+      "sublayer": 1,
+      "type": "point",
+      "x": 13.75,
+      "y": 7.75
+    },
+    {
+      "id": 52,
+      "p1": 48,
+      "p2": 49,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 53,
+      "p1": 49,
+      "p2": 50,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 54,
+      "p1": 50,
+      "p2": 51,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 55,
+      "p1": 51,
+      "p2": 48,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "construction": true,
+      "id": 60,
+      "p1": 48,
+      "p2": 50,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "construction": true,
+      "id": 61,
+      "p1": 49,
+      "p2": 51,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 66,
+      "sublayer": 1,
+      "type": "point",
+      "x": 10.475143033906148,
+      "y": 20.58945039689033
+    },
+    {
+      "id": 67,
+      "sublayer": 1,
+      "type": "point",
+      "x": 12.975143033906148,
+      "y": 20.58945039689033
+    },
+    {
+      "id": 68,
+      "sublayer": 1,
+      "type": "point",
+      "x": 12.975143033906148,
+      "y": 23.08945039689033
+    },
+    {
+      "id": 69,
+      "sublayer": 1,
+      "type": "point",
+      "x": 10.475143033906148,
+      "y": 23.08945039689033
+    },
+    {
+      "id": 70,
+      "p1": 66,
+      "p2": 67,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 71,
+      "p1": 67,
+      "p2": 68,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 72,
+      "p1": 68,
+      "p2": 69,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "id": 73,
+      "p1": 69,
+      "p2": 66,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "construction": true,
+      "id": 78,
+      "p1": 66,
+      "p2": 68,
+      "sublayer": 1,
+      "type": "line"
+    },
+    {
+      "construction": true,
+      "id": 79,
+      "p1": 67,
+      "p2": 69,
+      "sublayer": 1,
+      "type": "line"
+    }
+  ],
+  "fills": [
+    {
+      "boundary": [
+        34,
+        35,
+        36,
+        37
+      ],
+      "color": "#4da3ff",
+      "id": 47,
+      "layer": 1,
+      "seed": [
+        9.5,
+        6.5
+      ]
+    },
+    {
+      "boundary": [
+        22,
+        28,
+        52,
+        53
+      ],
+      "color": "#4da3ff",
+      "id": 65,
+      "layer": 1,
+      "seed": [
+        15.0,
+        6.5
+      ]
+    },
+    {
+      "boundary": [
+        70,
+        71,
+        72,
+        73
+      ],
+      "color": "#4da3ff",
+      "id": 83,
+      "layer": 1,
+      "seed": [
+        11.725143033906148,
+        21.83945039689033
+      ]
+    }
+  ],
+  "format": "setsquare.sketch",
+  "history": [
+    "p6 = s.point(24, 24)\ns.rectangle(s.origin, p6)",
+    "l9.construction = True",
+    "l10.construction = True",
+    "l11.construction = True",
+    "l12.construction = True",
+    "d17 = s.distance(l9, value=24)",
+    "d18 = s.distance(l12, value=24)",
+    "p19 = s.point(9.5, 6.5)\np20 = s.point(15, 6.5)\np21 = s.point(11.725143033906148, 21.83945039689033)\niv22 = s.involute(p19, p20, p21)",
+    "s.stroke([iv22], color=\"#d5d9de\", width=2.5, dash=\"solid\")",
+    "d23 = s.horizontal_distance(s.origin, p19, value=9.5)",
+    "d24 = s.vertical_distance(s.origin, p19, value=6.5)",
+    "d25 = s.horizontal_distance(s.origin, p20, value=15)",
+    "d26 = s.vertical_distance(s.origin, p20, value=6.5)",
+    "d27 = s.distance(p19, p21, value=15.5)",
+    "c28 = s.circle(p19, 5.5)",
+    "s.stroke([c28], color=\"#d5d9de\", width=1.5, dash=\"dashed\")",
+    "d29 = s.radius(c28, value=5.5)",
+    "s.rectangle_center(p19, (10.1, 7.1))",
+    "s.stroke([l34, l35, l36, l37], color=\"#4da3ff\", width=2.5, dash=\"solid\")",
+    "d45 = s.distance(l34, value=1.2)",
+    "d46 = s.distance(l35, value=1.2)",
+    "f47 = s.fill(at=(9.5, 6.5), color=\"#4da3ff\")",
+    "s.rectangle_center(p20, (16.25, 7.75))",
+    "s.stroke([l52, l53, l54, l55], color=\"#4da3ff\", width=2.5, dash=\"solid\")",
+    "d63 = s.distance(l52, value=2.5)",
+    "d64 = s.distance(l53, value=2.5)",
+    "f65 = s.fill(at=(15, 6.5), color=\"#4da3ff\")",
+    "s.rectangle_center(p21, (12.975143033906148, 23.08945039689033))",
+    "s.stroke([l70, l71, l72, l73], color=\"#4da3ff\", width=2.5, dash=\"solid\")",
+    "d81 = s.distance(l70, value=2.5)",
+    "d82 = s.distance(l71, value=2.5)",
+    "f83 = s.fill(at=(11.725143033906148, 21.83945039689033), color=\"#4da3ff\")"
+  ],
+  "layers": [
+    {
+      "active_sublayer": 1,
+      "id": 1,
+      "name": "Layer 1"
+    }
+  ],
+  "origin": 1,
+  "page_name": "Page 1",
+  "recorder": 1,
+  "strokes": [
+    {
+      "color": "#d5d9de",
+      "curve": 22,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#d5d9de",
+      "curve": 28,
+      "dash": "dashed",
+      "width": 1.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 34,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 35,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 36,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 37,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 52,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 53,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 54,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 55,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 70,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 71,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 72,
+      "dash": "solid",
+      "width": 2.5
+    },
+    {
+      "color": "#4da3ff",
+      "curve": 73,
+      "dash": "solid",
+      "width": 2.5
+    }
+  ],
+  "sublayers": [
+    {
+      "id": 1,
+      "layer": 1,
+      "name": "Sublayer 1"
+    }
+  ],
+  "version": 1
+}
