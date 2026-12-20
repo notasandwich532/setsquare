@@ -2502,6 +2502,7 @@ SolveResult solve(Sketch& sketch)
     if (stale) {
         // Never settles (a dimension that follows what it changes itself): can't be solved so.
         result.ok = false;
+        result.unsettled = true;
         result.failedLayers.insert(sketch.activeLayer());
     }
     return result;

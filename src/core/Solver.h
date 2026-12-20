@@ -20,6 +20,7 @@ struct SolveResult
     std::vector<Id> partiallyRedundant;  // constraint ids partly implied by others
     std::set<Id> fullyConstrained;       // entity ids with no remaining freedom
     std::set<Id> failedLayers;           // layers that couldn't be solved (or conflict)
+    bool unsettled = false;  // what follows a driven parameter never settled (it changes what it follows)
 };
 
 // Maps a Sketch onto a PlaneGCS system. The system is built once from a snapshot of the sketch;

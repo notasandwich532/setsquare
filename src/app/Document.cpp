@@ -800,7 +800,7 @@ bool Document::commitChecked(core::Sketch working, QString* error, const std::ve
 {
     // Writes back on success.
     core::SolveResult result = hold.empty() ? core::solve(working) : core::solveHolding(working, hold);
-    if (result.failedLayers.contains(working.activeLayer()) && solveInSteps(m_sketch, working)) {
+    if (result.failedLayers.contains(working.activeLayer()) && !result.unsettled && solveInSteps(m_sketch, working)) {
         result = hold.empty() ? core::solve(working) : core::solveHolding(working, hold);
     }
     QString problem;
