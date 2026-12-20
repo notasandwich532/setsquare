@@ -1437,7 +1437,18 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
             break;
 
         case ConstraintType::Equal:
-            if (r.size() == 3) {
+            if (r.size() == 2 && (kind(0) == EntityKind::Line) != (kind(1) == EntityKind::Line)) {
+                // A line and a circle or arc: the radius as long as the line.
+                const bool lineFirst = kind(0) == EntityKind::Line;
+                const GCS::Line& l = ln(r[lineFirst ? 0 : 1]);
+                auto* eq = new ConstraintNumeric({l.p1.x, l.p1.y, l.p2.x, l.p2.y, radiusOf(r[lineFirst ? 1 : 0])},
+                                                 [](const std::vector<double>& v) {
+                                                     return std::hypot(v[2] - v[0], v[3] - v[1]) - v[4];
+                                                 });
+                eq->setTag(tag);
+                sys.addConstraint(eq);  // the system owns it
+            }
+            else if (r.size() == 3) {
                 // |p a| = |p b|, as two lines' lengths (the constraint keeps the points' params,
                 // not these line structs).
                 GCS::Line pa, pb;
@@ -1468,7 +1479,20 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
             break;
 
         case ConstraintType::Ratio:
-            if (kind(0) == EntityKind::Line) {
+            if ((kind(0) == EntityKind::Line) != (kind(1) == EntityKind::Line)) {
+                // A line and a circle or arc: the first's size (length or radius) the value times the second's.
+                const bool lineFirst = kind(0) == EntityKind::Line;
+                const GCS::Line& l = ln(r[lineFirst ? 0 : 1]);
+                const double k = c.value;
+                auto* ratio = new ConstraintNumeric({l.p1.x, l.p1.y, l.p2.x, l.p2.y, radiusOf(r[lineFirst ? 1 : 0])},
+                                                    [k, lineFirst](const std::vector<double>& v) {
+                                                        const double length = std::hypot(v[2] - v[0], v[3] - v[1]);
+                                                        return lineFirst ? length - k * v[4] : v[4] - k * length;
+                                                    });
+                ratio->setTag(tag);
+                sys.addConstraint(ratio);  // the system owns it
+            }
+            else if (kind(0) == EntityKind::Line) {
                 auto* ratio = new ConstraintLengthRatio(ln(r[0]), ln(r[1]), c.value);
                 ratio->setTag(tag);
                 sys.addConstraint(ratio);  // the system owns it

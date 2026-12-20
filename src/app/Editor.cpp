@@ -1458,10 +1458,32 @@ Id Editor::fill(core::Vec2 at, const core::Color& givenColor, const core::Gradie
     const core::regions::Arrangement arrangement(m_sketch, m_sketch.activeLayer());
     const auto region = arrangement.regionAt(at);
     if (!region) {
-        const size_t loose = arrangement.looseEnds().size();
-        throw core::SketchError(loose == 0 ? "there's no closed area there"
-                                           : "there's no closed area there (" + std::to_string(loose)
-                                                 + (loose == 1 ? " loose end" : " loose ends") + " in the drawing)");
+        const std::vector<core::Vec2> ends = arrangement.looseEnds();
+        const size_t loose = ends.size();
+        if (loose == 0) {
+            throw core::SketchError("there's no closed area there");
+        }
+        // Where to look: the loose end nearest `at`, and how far it is from the next (often the gap).
+        auto far = [](core::Vec2 a, core::Vec2 b) { return std::hypot(a.x - b.x, a.y - b.y); };
+        size_t nearest = 0;
+        for (size_t i = 1; i < loose; ++i) {
+            if (far(ends[i], at) < far(ends[nearest], at)) {
+                nearest = i;
+            }
+        }
+        std::string where = "the nearest, at (" + number(ends[nearest].x).toStdString() + ", "
+            + number(ends[nearest].y).toStdString() + ")";
+        double gap = 1e300;
+        for (size_t i = 0; i < loose; ++i) {
+            if (i != nearest) {
+                gap = std::min(gap, far(ends[i], ends[nearest]));
+            }
+        }
+        if (gap < 1e300) {
+            where += ", is " + number(gap).toStdString() + " mm from another";
+        }
+        throw core::SketchError("there's no closed area there (" + std::to_string(loose)
+                                + (loose == 1 ? " loose end" : " loose ends") + " in the drawing; " + where + ")");
     }
     // The same area already filled: recolour that fill rather than stacking another.
     Id id = core::kNoId;

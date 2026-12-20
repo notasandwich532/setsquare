@@ -100,18 +100,25 @@ s.parallel(l1, l2)        s.perpendicular(l1, l2)   s.equal(a, b)
 s.tangent(line, circle)   s.tangent(circle1, arc2)  s.concentric(c1, c2)
 s.midpoint(p, l)          s.symmetric(p, q, axis_line)     s.collinear(l1, l2)
 k = s.ratio(a, b, value=1.5)   # a's length (or radius) is 1.5 times b's; k.value = 2 changes it
+s.equal(line, circle)     # a radius as long as a line (and s.ratio(circle, line, value=0.5))
 p.fixed = True            l.construction = True
+s.unconstrained()         # the geometry that can still move (what's left for s.dof to reach 0)
+s.solve().redundant       # constraints implied by others (fixing what's held already makes some)
 ```
+Fixing is refused only if it conflicts (the geometry would have to move); `s.dof` never goes below
+0, an over-constrained drawing shows in `s.solve().redundant`.
 
 ### Dimensions
-`value=None` (the default) keeps the current size, as the Dimension tool does. `label=` is the
-label's offset from the dimension's anchor.
+`value=None` (the default) keeps the current size, as the Dimension tool does. A string is kept
+as its expression (a sum, or using parameters) and followed, as `d.value = "..."` would.
+`label=` is the label's offset from the dimension's anchor.
 
 ```python
 s.distance(l)                 # a line's length
 s.distance(p, q, value=25)    s.distance(p, line)
 s.horizontal_distance(p, q)   s.vertical_distance(l)
 s.radius(arc)                 s.diameter(circle, value=12)
+s.distance(l, value="w / 2")  # following a parameter from the start
 s.angle(l1, l2, value=30)     # degrees, from l1 to l2
 d.value = 40                  # re-solves; ValueError if impossible
 d.value = "120 / 3"           # a sum: kept as d.expression, to edit again
@@ -157,6 +164,9 @@ s.extend(line_or_arc, near=(x, y))  # stretch the nearer end to the next curve
 s.break_curve(curve, near=(x, y))   # split at the crossings around near; returns the pieces
 arc = s.fillet(l1, l2, 5)           # lines/arcs sharing a corner; originals become construction
 arc = s.fillet(a, b, 5, near=((x1, y1), (x2, y2)))   # crossing curves: say which sides to keep
+arc = s.fillet(l1, l2, "r")         # its radius dimension follows a parameter (chamfer: distance too)
+arcs = s.fillet_corners(rect, "r")  # every corner of a chain (a rectangle's sides, in order): each
+                                    # rounded between the solid pieces the one before left
 cut = s.chamfer(l1, l2, 5)                 # equal distances
 cut = s.chamfer(l1, l2, 5, distance2=8)    # two distances
 cut = s.chamfer(l1, l2, 5, angle=30)       # distance + angle
@@ -185,10 +195,13 @@ k = s.rectangular_pattern(items, count=4, spacing=10, angle=0, count2=2, spacing
 k = s.rectangular_pattern(items, count=3, spacing=10, symmetric=True)   # 3 each way (5 in all)
 k = s.rectangular_pattern(items, count=2, count2=3, spacing2=-8)        # rows below, not above
 k = s.circular_pattern(items, s.origin, count=6, angle=360)   # a full turn spaces them evenly
+k = s.circular_pattern(items, s.origin, count=8, angle=157.5)  # less: angle is from the first to the
+                                        # last (8 every 22.5 degrees); 360/count apart for a full turn
 k.value = 12                            # spacing (rectangular) or total angle (circular)
 k = s.set_pattern(k, count=5)           # a new count remakes the copies: use the returned pattern
 k.sources, k.copies                     # originals, and per copy the matching items
 o = s.offset(curve, 2, toward=(x, y))   # one curve offsets its whole chain; or pass a list
+o = s.offset(curve, "gap", toward=(x, y))   # the distance following a parameter
 o = s.offset(curve, 2, both_sides=True, caps=True)  # both sides, ends closed with half circles
 o.value = 3                             # the distance; the originals stay put
 s.chain(curve)                          # the curves joined end to end with it
@@ -231,6 +244,8 @@ t = s.text("Spaced", p, spacing=20, flip_h=True)   # % of the size between lette
 t = s.text("Round we go", path=circle, align="center")  # along a line/arc/circle, following it
                                           # (align: its start/middle/end; a circle: its top)
 t.anchor, t.contours, t.bounds            # its point; its outline as loops of (x, y); extent
+t = s.text("Done", (10, 20), 5, fixed=True)   # held where it's put: its anchor (a box: two corners)
+                                          # isn't left free, so a finished drawing comes to s.dof == 0
 ```
 ### Appearance (strokes)
 How curves look in the finished drawing; the solver ignores it. Curves without a stroke draw as
@@ -256,7 +271,17 @@ from the geometry each time, so a fill follows its outline, and one whose outlin
 (`broken`) until it's closed again.
 
 ```python
-f = s.fill(at=(5, 5), color="#ffc90e")   # ValueError if (5, 5) isn't enclosed
+f = s.fill(at=(5, 5), color="#ffc90e")   # ValueError if (5, 5) isn't enclosed (says where the
+                                         # nearest loose end is, and its gap to the next; s.loose_ends())
+import setsquare
+g = setsquare.linear(["#ff0000", "#0000ff"], p, q)       # from point p to point q (or (x, y) pairs:
+s.fill((5, 5), g)                                        # fixed construction points made there)
+g = setsquare.linear([(0, "#fff"), (0.3, "#888"), (1, "#000")], (0, 0), (40, 0), spread="reflect")
+g = setsquare.radial(["#ffffff", "#000000"], circle, focal=p)   # from the centre out to the circle
+s.stroke(curves, color=g)   s.text("Hi", p, color=g)          # strokes and text take them too
+h = setsquare.hatch("ANSI31", angle=0, scale=2, width=0.1)   # built in: setsquare.hatch_patterns()
+h = setsquare.hatch("mine", lines=[(45, 0, 0, 0, 3), (135, 0, 0, 0, 3)])   # angle, x, y, dx, dy[, dashes]
+s.fill((5, 5), "#202020", hatch=h)                       # the area drawn with its lines instead
 f.color = "#22b14c"                      # (filling the same area again recolours it too)
 f.area, f.boundary, f.broken, f.at
 s.fills                                  # bottom to top
@@ -341,6 +366,8 @@ s.annotate("center_mark", arc, lines=False, text_height=1.5)   # the cross alone
 #   decimals= (None: the drawing's), text_height= (3.5 mm), width= (0.25 mm), color= (none: black when exported, like curves without a stroke; "none" takes it off), font=
 s.annotate("horizontal", line, tolerance="deviation", upper=0.1, lower=-0.05, font="Arial")
 #   tolerance: "none", "symmetric" (upper only), "deviation" or "limits"; upper/lower: numbers or strings ("tol * 2")
+#   (tolerances show as many decimals as they need, at least the dimension's)
+a.bounds                                               # (x0, y0, x1, y1): lines, arrows and text in its font
 s.edit_annotation(n, at=(20, -12), decimals=3)         # any of annotate's settings
 n.kind, n.refs, n.value, n.label, n.at, n.text, n.decimals, n.text_height, n.width, n.color, n.lines   # (an ordinate's value: (x, y))
 s.annotations                                          # all of them
@@ -385,7 +412,9 @@ doc.show_page("Template")               # by name or index; doc.add_page(name=No
 doc.rename_page(page, name)  doc.delete_page(page)  doc.move_page(page, to)  doc.import_pages(path)
 doc.export_svg(path, fills=True, undecorated=True, construction=False, margin=2)  # as presentation view, in mm
 doc.export_dxf(path, styles=True, construction=False, fills=True)  # exact geometry, DXF 2004, mm
-doc.export_pdf(path, fills=True, undecorated=True, construction=False, margin=2)  # the page, true size; text selectable
+doc.export_pdf(path, fills=True, undecorated=True, construction=False, margin=2)  # every page, true size; text selectable
+doc.export_image(path, dpi=300, transparent=False, quality=92)  # .png or .jpg, as the PDF draws it
+                                         # (and fills=, undecorated=, construction=, margin=, page=, dimensions=)
 #   (text_as_outlines=True on any of them: text as its letters' shapes)
 doc.to_svg(...), doc.to_dxf(...)                       # the same, as strings
 s.set_page("A4", orientation="landscape", color="#ffffff")  # a page (s.page: it, or None)

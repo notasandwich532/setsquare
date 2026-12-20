@@ -1369,6 +1369,12 @@ void Sketch::validate(ConstraintType type, const std::vector<Id>& refs, double v
         return true;
     };
     auto roundPair = [&] { return refs.size() == 2 && isRound(refs[0]) && isRound(refs[1]); };
+    // A line and a circle or arc (either way round): its length and the radius.
+    auto lineAndRound = [&] {
+        return refs.size() == 2
+            && ((kindOf(refs[0]) == EntityKind::Line && isRound(refs[1]))
+                || (isRound(refs[0]) && kindOf(refs[1]) == EntityKind::Line));
+    };
     using K = EntityKind;
 
     switch (type) {
@@ -1400,13 +1406,14 @@ void Sketch::validate(ConstraintType type, const std::vector<Id>& refs, double v
             break;
         }
         case ConstraintType::Equal:
-            if (!(kinds({K::Line, K::Line}) || roundPair() || kinds({K::Point, K::Point, K::Point}))) {
-                fail("expects (line, line), (circle|arc, circle|arc) or (point, point, point)");
+            if (!(kinds({K::Line, K::Line}) || roundPair() || lineAndRound() || kinds({K::Point, K::Point, K::Point}))) {
+                fail("expects (line, line), (circle|arc, circle|arc), a line and a circle|arc (its radius as long as "
+                     "the line) or (point, point, point)");
             }
             break;
         case ConstraintType::Ratio:
-            if (!(kinds({K::Line, K::Line}) || roundPair())) {
-                fail("expects (line, line) or (circle|arc, circle|arc)");
+            if (!(kinds({K::Line, K::Line}) || roundPair() || lineAndRound())) {
+                fail("expects (line, line), (circle|arc, circle|arc) or a line and a circle|arc (lengths and radii)");
             }
             if (!(value > 0.0) || !std::isfinite(value)) {
                 fail("the ratio must be positive");

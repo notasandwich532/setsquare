@@ -20,8 +20,9 @@ assert g.color_at(0.5) == "#800080", g.color_at(0.5)
 r = setsquare.radial([RED, (0.25, "#00ff0080"), BLUE], shape=ring, focal=spot, spread="reflect")
 assert r.type == "radial" and r.shape == ring and r.focal == spot and r.stops[1] == (0.25, "#00ff0080")
 assert eval(repr(r).replace(f"c{ring.id}", "ring").replace(f"p{spot.id}", "spot")) == r
-# Only sketch geometry places them: points for the ends and focal point, a round curve for radial.
-for bad in (lambda: setsquare.linear([RED, BLUE], start=(0, 0), end=b),
+# Only sketch geometry places them: points (or (x, y) pairs, made points) for the ends and focal
+# point, a round curve for radial.
+for bad in (lambda: setsquare.linear([RED, BLUE], start="nowhere", end=b),
             lambda: setsquare.linear([RED, BLUE], start=a, end=a),
             lambda: setsquare.linear([RED, BLUE], start=sides[0], end=b),
             lambda: setsquare.radial([RED, BLUE], shape=sides[0]),

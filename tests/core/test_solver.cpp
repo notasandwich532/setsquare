@@ -415,10 +415,10 @@ TEST_CASE("Ratio: one line k times another's length, or one radius k times anoth
     REQUIRE(solve(s).ok);
     CHECK(s.circle(big).radius == Catch::Approx(6.0).margin(1e-7));
 
-    // Saved and loaded with its value; only lines with lines, rounds with rounds, and positive.
+    // Saved and loaded with its value; only lengths of lines and radii (any mix), and positive.
     Sketch back = fromJson(toJson(s));
     CHECK(back.constraint(k).value == Catch::Approx(2.5));
-    CHECK_THROWS_AS(s.addConstraint(ConstraintType::Ratio, {a, big}, 2.0), SketchError);
+    CHECK_THROWS_AS(s.addConstraint(ConstraintType::Ratio, {s.line(a).p1, big}, 2.0), SketchError);
     CHECK_THROWS_AS(s.addConstraint(ConstraintType::Ratio, {a, b}, 0.0), SketchError);
     CHECK_THROWS_AS(s.setConstraintValue(k, -1.0), SketchError);
 }

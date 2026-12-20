@@ -548,8 +548,98 @@ core::Vec2 vecArg(py::handle h);
 
 // Which side of each curve to keep for a fillet/chamfer: given as near=(pos_a, pos_b), or, when
 // the curves share an end, worked out (their other ends).
-std::pair<core::Vec2, core::Vec2> cornerNear(Id a, Id b, const py::object& near)
+// A size given as a number, or as a string (a sum, or using parameters): its value now, and the
+// expression (empty for a number) for a dimension to follow.
+std::pair<double, std::string> sizeArg(py::handle h, const char* what)
 {
+    if (py::isinstance<py::str>(h)) {
+        const std::string expression = h.cast<std::string>();
+        try {
+            return {core::parameters::valueOf(sketch(), expression), expression};
+        }
+        catch (const core::SketchError& e) {
+            throw py::value_error(std::string(what) + " \"" + expression + "\": " + e.what());
+        }
+    }
+    if (!py::isinstance<py::int_>(h) && !py::isinstance<py::float_>(h)) {
+        throw py::type_error(std::string(what) + ": a number, or a string (a sum, or using parameters), not "
+                             + py::str(py::type::of(h).attr("__name__")).cast<std::string>());
+    }
+    return {h.cast<double>(), {}};
+}
+
+// Dimensions made to follow an expression (none: left as they are).
+void followExpression(Document& doc, const std::vector<Id>& dimensions, const std::string& expression)
+{
+    bool plain = false;
+    QString::fromStdString(expression).trimmed().toDouble(&plain);
+    if (expression.empty() || plain) {
+        return;
+    }
+    for (Id d : dimensions) {
+        QString error;
+        if (doc.sketch().hasConstraint(d) && !doc.setDimensionExpression(d, QString::fromStdString(expression), &error)) {
+            throw py::value_error(error.toStdString());
+        }
+    }
+}
+
+// Each corner of a chain of curves joined end to end filleted, between the solid pieces the corner
+// before left (the originals become construction as each is rounded).
+std::vector<core::modify::Corner> filletChain(Editor& ed, const std::vector<Id>& chain, double radius)
+{
+    const core::Sketch& s = ed.sketch();
+    if (chain.size() < 2) {
+        throw py::value_error("fillet_corners: give at least two curves, joined end to end");
+    }
+    for (Id c : chain) {
+        if (!s.hasEntity(c) || s.entity(c).kind() == EntityKind::Point) {
+            throw py::value_error("fillet_corners: curves only (lines and arcs)");
+        }
+    }
+    auto ends = [&](Id c) {
+        const core::curve::Path p = core::curve::pathOf(s, c);
+        return std::array<core::Vec2, 2>{p.at(0.0), p.at(p.end())};
+    };
+    auto middle = [&](Id c) {
+        const core::curve::Path p = core::curve::pathOf(s, c);
+        return p.at(p.end() / 2);
+    };
+    // Where two curves meet (an end of each), if they do.
+    auto meet = [&](Id a, Id b) -> std::optional<core::Vec2> {
+        for (const core::Vec2& x : ends(a)) {
+            for (const core::Vec2& y : ends(b)) {
+                if (std::hypot(x.x - y.x, x.y - y.y) < 1e-6) {
+                    return x;
+                }
+            }
+        }
+        return std::nullopt;
+    };
+    std::vector<Id> current = chain;  // (the solid piece along each, as corners are rounded)
+    std::vector<std::pair<size_t, size_t>> corners;
+    for (size_t i = 0; i + 1 < chain.size(); ++i) {
+        if (!meet(chain[i], chain[i + 1])) {
+            throw py::value_error("fillet_corners: curves " + std::to_string(i) + " and " + std::to_string(i + 1)
+                                  + " don't meet end to end (give them in order along the chain)");
+        }
+        corners.push_back({i, i + 1});
+    }
+    if (chain.size() > 2 && meet(chain.back(), chain.front())) {
+        corners.push_back({chain.size() - 1, 0});  // (closed)
+    }
+    std::vector<core::modify::Corner> out;
+    for (const auto& [i, j] : corners) {
+        const Id a = current[i], b = current[j];
+        core::modify::Corner c = ed.fillet(a, middle(a), b, middle(b), radius);
+        current[i] = c.pieces.at(0);
+        current[j] = c.pieces.at(1);
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+std::pair<core::Vec2, core::Vec2> cornerNear(Id a, Id b, const py::object& near){
     if (!near.is_none()) {
         const auto seq = near.cast<py::sequence>();
         if (seq.size() != 2) {
@@ -917,10 +1007,26 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
     }, "The built-in hatch patterns: [(name, description), ...].");
 
     // The geometry a gradient is placed by: items of the sketch.
+    // A gradient's anchor: a point of the sketch, or (x, y) for a new one there (fixed, construction:
+    // it adds no freedom, and isn't drawn).
     auto gradientPoint = [](py::handle h, const char* what) {
+        if ((py::isinstance<py::tuple>(h) || py::isinstance<py::list>(h)) && py::len(h) == 2) {
+            const auto [x, y] = pairOf(h, what);
+            return editReturningId("Gradient point", [&](Editor& ed) {
+                const Id p = ed.point(x, y);
+                ed.setFixed(p, true);
+                ed.setConstruction(p, true);
+                return p;
+            });
+        }
+        if (!py::isinstance<Item>(h) && !py::isinstance<py::int_>(h)) {
+            throw py::type_error(std::string(what) + ": a point of the sketch, or an (x, y) pair, not "
+                                 + py::str(py::type::of(h).attr("__name__")).cast<std::string>());
+        }
         const Id id = idOf(h);
         if (!core::gradient::canBePoint(sketch(), id)) {
-            throw py::value_error(std::string(what) + ": a point of the sketch");
+            throw py::value_error(std::string(what) + ": a point of the sketch, or an (x, y) pair (not "
+                                  + itemName(id) + ")");
         }
         return id;
     };
@@ -937,17 +1043,21 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         g.spread = spreadArg(spread);
         return g;
     }, py::arg("stops"), py::arg("start"), py::arg("end"), py::arg("spread") = "pad",
-       "A linear gradient for color= (fills, strokes, text), running from the point `start` to the point `end` "
-       "(points of the sketch: it follows them as they move). stops: colours spread evenly, or (offset, colour) "
+       "A linear gradient for color= (fills, strokes, text), running from `start` to `end`: points of the "
+       "sketch (it follows them as they move), or (x, y) pairs (fixed construction points are made there). stops: colours spread evenly, or (offset, colour) "
        "pairs with offsets 0..1. spread: past the ends, 'pad' (the end colours carry on), 'reflect' or 'repeat'.");
     m.def("radial", [gradientPoint](py::handle stops, py::handle shape, py::object focal, const std::string& spread) {
         core::Gradient g;
         g.kind = core::GradientKind::Radial;
         g.stops = stopsArg(stops);
         g.sortStops();
+        if (!py::isinstance<Item>(shape)) {
+            throw py::type_error("shape: a circle, arc, ellipse or elliptical arc of the sketch, not "
+                                 + py::str(py::type::of(shape).attr("__name__")).cast<std::string>());
+        }
         g.shape = idOf(shape);
         if (!core::gradient::canBeShape(sketch(), g.shape)) {
-            throw py::value_error("shape: a circle, arc, ellipse or elliptical arc of the sketch");
+            throw py::value_error("shape: a circle, arc, ellipse or elliptical arc of the sketch (not " + itemName(g.shape) + ")");
         }
         if (!focal.is_none()) {
             g.focal = gradientPoint(focal, "focal");
@@ -1606,6 +1716,51 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         }, "What it says: its value in place of <>, and the parameters it uses ($name) in it (a tolerance: on one "
            "line, \"50.00 +0.10/-0.05\").")
         .def_property_readonly("font", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).font; })
+        .def_property_readonly("bounds", [annotationOf](const AnnotationH& a) -> py::object {
+            const core::DrawnDimension& d = annotationOf(a.id);
+            const core::annotation::Graphics g = core::annotation::graphics(sketch(), d);
+            if (!g.valid) {
+                return py::none();
+            }
+            double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
+            auto include = [&](core::Vec2 p) {
+                x0 = std::min(x0, p.x);
+                y0 = std::min(y0, p.y);
+                x1 = std::max(x1, p.x);
+                y1 = std::max(y1, p.y);
+            };
+            for (const auto& l : g.lines) {
+                include(l[0]);
+                include(l[1]);
+            }
+            for (const auto& arc : g.arcs) {
+                for (int i = 0; i <= 32; ++i) {
+                    const double t = arc.start + arc.sweep * i / 32.0;
+                    include({arc.center.x + arc.radius * std::cos(t), arc.center.y + arc.radius * std::sin(t)});
+                }
+            }
+            for (const auto& arrow : g.arrows) {
+                for (const core::Vec2& p : arrow) {
+                    include(p);
+                }
+            }
+            // Its text: as wide as its font makes it, from below the baseline to above the capitals.
+            for (const auto& t : g.parts.empty() ? std::vector{g.text} : g.parts) {
+                if (t.text.empty()) {
+                    continue;
+                }
+                const double w = core::annotation::textWidth(t.text, d.font, t.height);
+                const double start = -w * t.align / 2.0, angle = t.angle * std::numbers::pi / 180.0;
+                for (double along : {start, start + w}) {
+                    for (double up : {-0.3 * t.height, 1.1 * t.height}) {
+                        include({t.at.x + along * std::cos(angle) - up * std::sin(angle),
+                                 t.at.y + along * std::sin(angle) + up * std::cos(angle)});
+                    }
+                }
+            }
+            return py::make_tuple(x0, y0, x1, y1);
+        }, "Where it is, lines, arrowheads and text (in its font): (x0, y0, x1, y1), as a text's bounds; None if it "
+           "can't be drawn (what it measures is gone).")
         .def_property_readonly("tolerance", [annotationOf](const AnnotationH& a) {
             return std::string(core::toString(annotationOf(a.id).tolerance));
         }, "'none', 'symmetric', 'deviation' or 'limits'.")
@@ -1626,6 +1781,51 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             return d.hasColor ? py::cast(d.style.color.hex()) : py::none();
         }, "Its colour, or None: none of its own (black when exported, as curves without a stroke).")
         .def_property_readonly("font", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).font; })
+        .def_property_readonly("bounds", [annotationOf](const AnnotationH& a) -> py::object {
+            const core::DrawnDimension& d = annotationOf(a.id);
+            const core::annotation::Graphics g = core::annotation::graphics(sketch(), d);
+            if (!g.valid) {
+                return py::none();
+            }
+            double x0 = 1e300, y0 = 1e300, x1 = -1e300, y1 = -1e300;
+            auto include = [&](core::Vec2 p) {
+                x0 = std::min(x0, p.x);
+                y0 = std::min(y0, p.y);
+                x1 = std::max(x1, p.x);
+                y1 = std::max(y1, p.y);
+            };
+            for (const auto& l : g.lines) {
+                include(l[0]);
+                include(l[1]);
+            }
+            for (const auto& arc : g.arcs) {
+                for (int i = 0; i <= 32; ++i) {
+                    const double t = arc.start + arc.sweep * i / 32.0;
+                    include({arc.center.x + arc.radius * std::cos(t), arc.center.y + arc.radius * std::sin(t)});
+                }
+            }
+            for (const auto& arrow : g.arrows) {
+                for (const core::Vec2& p : arrow) {
+                    include(p);
+                }
+            }
+            // Its text: as wide as its font makes it, from below the baseline to above the capitals.
+            for (const auto& t : g.parts.empty() ? std::vector{g.text} : g.parts) {
+                if (t.text.empty()) {
+                    continue;
+                }
+                const double w = core::annotation::textWidth(t.text, d.font, t.height);
+                const double start = -w * t.align / 2.0, angle = t.angle * std::numbers::pi / 180.0;
+                for (double along : {start, start + w}) {
+                    for (double up : {-0.3 * t.height, 1.1 * t.height}) {
+                        include({t.at.x + along * std::cos(angle) - up * std::sin(angle),
+                                 t.at.y + along * std::sin(angle) + up * std::cos(angle)});
+                    }
+                }
+            }
+            return py::make_tuple(x0, y0, x1, y1);
+        }, "Where it is, lines, arrowheads and text (in its font): (x0, y0, x1, y1), as a text's bounds; None if it "
+           "can't be drawn (what it measures is gone).")
         .def_property_readonly("lines", [annotationOf](const AnnotationH& a) { return annotationOf(a.id).centerLines; },
                                "A centre mark's: whether it has centre lines out past the curve.")
         .def("__repr__", [](const AnnotationH& a) {
@@ -2005,15 +2205,41 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             const core::Vec2 at = vecArg(near);
             return editCurves("Break", [&](Editor& ed) { return ed.breakCurve(id, at); });
         }, py::arg("curve"), py::arg("near"), "Split a curve where others cross it either side of `near`. Returns the pieces.")
-        .def("fillet", [](const SketchH&, py::handle a, py::handle b, double radius, py::object near) {
+        .def("fillet", [](const SketchH&, py::handle a, py::handle b, py::handle radius, py::object near) {
+            const auto [r, expression] = sizeArg(radius, "radius");
             const Id ia = idOf(a), ib = idOf(b);
             const auto [na, nb] = cornerNear(ia, ib, near);
-            return wrap(editReturningId("Fillet", [&](Editor& ed) { return ed.fillet(ia, na, ib, nb, radius).joint; }));
+            Call call;
+            core::modify::Corner made;
+            call.target().edit(QStringLiteral("Fillet"), [&](Editor& ed) { made = ed.fillet(ia, na, ib, nb, r); });
+            followExpression(call.target(), made.dimensions, expression);
+            return wrap(made.joint);
         }, py::arg("a"), py::arg("b"), py::arg("radius"), py::arg("near") = py::none(),
-             "Round the corner between two lines/arcs. The originals become construction. near=(pos_a, pos_b) "
-             "picks which side of each to keep (needed unless they share an end). Returns the arc.")
-        .def("chamfer", [](const SketchH&, py::handle a, py::handle b, double distance, py::object distance2,
+             "Round the corner between two lines/arcs. The originals become construction (their new solid "
+             "pieces carry the outline: see fillet_corners to round several). near=(pos_a, pos_b) picks which "
+             "side of each to keep (needed unless they share an end). radius: a number, or a string (a sum, or "
+             "using parameters), which the fillet's own radius dimension then follows. Returns the arc.")
+        .def("fillet_corners", [](const SketchH&, py::handle curves, py::handle radius) {
+            const std::vector<Id> chain = itemsOf(curves);
+            const auto [r, expression] = sizeArg(radius, "radius");
+            Call call;
+            std::vector<Id> arcs, dims;
+            call.target().edit(QStringLiteral("Fillet"), [&](Editor& ed) {
+                for (const core::modify::Corner& c : filletChain(ed, chain, r)) {
+                    arcs.push_back(c.joint);
+                    dims.insert(dims.end(), c.dimensions.begin(), c.dimensions.end());
+                }
+            });
+            followExpression(call.target(), dims, expression);
+            return wrapAll(arcs);
+        }, py::arg("curves"), py::arg("radius"),
+             "Round every corner of a chain of curves joined end to end, in order (a rectangle's sides, a "
+             "polyline's lines; closed if its last meets its first), each with a fillet of `radius` (a number, or "
+             "a string their radius dimensions follow). Each corner is rounded between the solid pieces the last "
+             "one left. Returns the arcs, corner by corner.")
+        .def("chamfer", [](const SketchH&, py::handle a, py::handle b, py::handle distanceArg, py::object distance2,
                            py::object angle, py::object near) {
+            const auto [distance, expression] = sizeArg(distanceArg, "distance");
             const Id ia = idOf(a), ib = idOf(b);
             const auto [na, nb] = cornerNear(ia, ib, near);
             auto kind = core::modify::ChamferKind::EqualDistance;
@@ -2026,12 +2252,19 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 kind = core::modify::ChamferKind::TwoDistances;
                 second = distance2.cast<double>();
             }
-            return wrap(editReturningId("Chamfer", [&](Editor& ed) {
-                return ed.chamfer(ia, na, ib, nb, kind, distance, second).joint;
-            }));
+            Call call;
+            core::modify::Corner made;
+            call.target().edit(QStringLiteral("Chamfer"), [&](Editor& ed) {
+                made = ed.chamfer(ia, na, ib, nb, kind, distance, second);
+            });
+            if (!made.dimensions.empty()) {
+                followExpression(call.target(), {made.dimensions.front()}, expression);  // (its first distance)
+            }
+            return wrap(made.joint);
         }, py::arg("a"), py::arg("b"), py::arg("distance"), py::arg("distance2") = py::none(),
              py::arg("angle") = py::none(), py::arg("near") = py::none(),
-             "Cut the corner between two lines: equal distances, or distance2=, or angle= (degrees). Returns the chamfer.")
+             "Cut the corner between two lines: equal distances, or distance2=, or angle= (degrees). distance may be a "
+             "string (a sum, or using parameters) its dimension follows. Returns the chamfer.")
         .def("delete", [](const SketchH&, py::args items) {
             const std::vector<Id> ids = idsOf(items);
             Call call;
@@ -2389,7 +2622,14 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         .def("text", [](const SketchH&, const std::string& text, py::object at, py::object height, py::object font,
                         py::object angle, bool bold, bool italic, const std::string& outline, py::object minThickness,
                         py::object color, py::object spacing, const std::string& align, py::object valign,
-                        bool flipH, bool flipV, py::object path, py::object box, bool wrapLines, bool grow) {
+                        bool flipH, bool flipV, py::object path, py::object box, bool wrapLines, bool grow,
+                        bool fixed) {
+            if (fixed && !path.is_none()) {
+                throw py::value_error("fixed= is for text at a point or in a box (a path's text follows its curve)");
+            }
+            if (fixed && grow) {
+                throw py::value_error("fixed= with grow=True: a box that grows to fit its text has to move");
+            }
             core::Text t;
             setTextSetting(t, "spacing", spacing, t.spacing);
             t.flipH = flipH;
@@ -2462,18 +2702,29 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 return wrap(editReturningId("Text", [&](Editor& ed) {
                     const Id a = pointArg(ed, corners[0]);
                     const Id b = pointArg(ed, corners[1]);
-                    return ed.textBox(t, a, b);
+                    const Id made = ed.textBox(t, a, b);
+                    if (fixed) {  // (two opposite corners: its box held, nothing said twice)
+                        const core::Text& x = ed.sketch().text(made);
+                        ed.setFixed(x.anchor, true);
+                        ed.setFixed(x.boxCorner, true);
+                    }
+                    return made;
                 }));
-            }            return wrap(editReturningId("Text", [&](Editor& ed) {
+            }
+            return wrap(editReturningId("Text", [&](Editor& ed) {
                 t.anchor = t.path != kNoId ? ed.sketch().definingPoints(t.path).front() : pointArg(ed, at);
-                return ed.text(t);
+                const Id made = ed.text(t);
+                if (fixed) {
+                    ed.setFixed(t.anchor, true);
+                }
+                return made;
             }));
         }, py::arg("text"), py::arg("at") = py::none(), py::arg("height") = 10.0, py::arg("font") = py::none(),
            py::arg("angle") = 0.0, py::arg("bold") = false, py::arg("italic") = false,
            py::arg("outline") = "as_designed", py::arg("min_thickness") = 0.0, py::arg("color") = py::none(),
            py::arg("spacing") = 0.0, py::arg("align") = "left", py::arg("valign") = py::none(),
            py::arg("flip_h") = false, py::arg("flip_v") = false, py::arg("path") = py::none(),
-           py::arg("box") = py::none(), py::arg("wrap") = false, py::arg("grow") = false,
+           py::arg("box") = py::none(), py::arg("wrap") = false, py::arg("grow") = false, py::arg("fixed") = false,
            "Text with its baseline starting at `at` (a point, or (x, y) for a new one). height: capital letters, "
            "mm (height, angle, spacing and min_thickness may be strings: a sum, or using parameters, which they "
            "then follow). outline: 'as_designed', 'merged' (overlaps joined) or 'silhouette' (outside edge only). "
@@ -2485,7 +2736,8 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "end to end (align: start/middle/end of it; valign: standing on it, centred, or hanging below; flip_h: "
            "the other way round). In a box: wrap=True breaks lines between words to fit its width; grow=True (with "
            "wrap) makes the box as tall as the text, moving the side away from where it's aligned (ValueError if "
-           "that side can't move).")
+           "that side can't move). fixed=True: held where it's put (its anchor, or its box's corners), so a "
+           "finished drawing's texts leave no degrees of freedom (not with path= or grow=).")
         .def("edit_text", [](const SketchH&, py::handle text, py::object str, py::object height, py::object font,
                              py::object angle, py::object bold, py::object italic, py::object outline,
                              py::object minThickness, py::object color, py::object spacing, py::object align,
@@ -3066,8 +3318,9 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            py::arg("angle") = py::none(), py::arg("count2") = py::none(), py::arg("spacing2") = py::none(),
            py::arg("symmetric") = py::none(), py::arg("symmetric2") = py::none(),
            "Change a pattern's settings (numbers, or expressions using the drawing's parameters; those not given "
-           "stay as they are). A new count remakes the copies; returns the pattern (a new one then).")        .def("offset", [](const SketchH&, py::handle curves, double distance, py::object toward, bool bothSides,
+           "stay as they are). A new count remakes the copies; returns the pattern (a new one then).")        .def("offset", [](const SketchH&, py::handle curves, py::handle distanceArg, py::object toward, bool bothSides,
                           bool caps) {
+            const auto [distance, expression] = sizeArg(distanceArg, "distance");
             std::vector<Id> ids = itemsOf(curves);
             if (ids.size() == 1 && !py::isinstance<py::sequence>(curves)) {
                 ids = core::feature::chainAt(sketch(), ids.front());  // one curve: its whole chain
@@ -3076,12 +3329,17 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 throw py::value_error("say which side with toward=(x, y), or use both_sides=True");
             }
             const core::Vec2 side = toward.is_none() ? core::Vec2{} : vecArg(toward);
-            return wrap(editReturningId("Offset", [&](Editor& ed) { return ed.offset(ids, distance, side, bothSides, caps); }));
+            Call call;
+            Id made = kNoId;
+            call.target().edit(QStringLiteral("Offset"), [&](Editor& ed) { made = ed.offset(ids, distance, side, bothSides, caps); });
+            followExpression(call.target(), {made}, expression);
+            return wrap(made);
         }, py::arg("curves"), py::arg("distance"), py::arg("toward") = py::none(), py::arg("both_sides") = false,
            py::arg("caps") = false,
            "Linked offset of a chain of lines/arcs (a list, or one curve for its whole chain) or a circle, on the "
            "side `toward` is on, or with both_sides=True to both sides (caps=True closes an open chain's ends with "
-           "half circles). Returns the offset; its value is the distance.")
+           "half circles). distance: a number, or a string (a sum, or using parameters) it follows. Returns the "
+           "offset; its value is the distance.")
         .def("divide", [](const SketchH&, py::handle line, py::object count, py::object ratio, bool reversed) {
             const Id l = idOf(line);
             const core::feature::DivideParams p = divideArgs(count, ratio, reversed);
@@ -3147,7 +3405,17 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "the new entities.")
 
         // status
-        .def("solve", [](const SketchH&) { return doc().solveResult(); },
+        .def("unconstrained", [](const SketchH&) {
+            std::vector<Id> ids;
+            const core::SolveResult& r = doc().solveResult();
+            for (const auto& [id, e] : sketch().entities()) {
+                if (!sketch().isReference(id) && !r.fullyConstrained.contains(id)) {
+                    ids.push_back(id);
+                }
+            }
+            return wrapAll(ids);
+        }, "The geometry (points and curves) that can still move: what's left to dimension or fix, for s.dof to "
+           "come to 0. (Texts' anchors among them: see s.text's fixed=.)")        .def("solve", [](const SketchH&) { return doc().solveResult(); },
              "Solve status (the sketch is re-solved after every change).")
         .def_property_readonly("dof", [](const SketchH&) { return doc().solveResult().dof; })
         .def("__repr__", [](const SketchH&) {

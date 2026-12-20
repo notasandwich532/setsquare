@@ -306,13 +306,13 @@ View → Show Constraints (`Ctrl+K`) hides or shows the symbols.
 | <img src="../icons/parallel.svg" width="24" alt=""> **Parallel** | Two lines parallel. |
 | <img src="../icons/perpendicular.svg" width="24" alt=""> **Perpendicular** | Two lines at right angles. |
 | <img src="../icons/tangent.svg" width="24" alt=""> **Tangent** | A line and a circle/arc, or two circles/arcs, touching smoothly. Works with ellipses and splines too. |
-| <img src="../icons/equal.svg" width="24" alt=""> **Equal** (`E`) | Two lines the same length, or two circles/arcs the same radius. |
-| <img src="../icons/ratio.svg" width="24" alt=""> **Ratio** | One line (or radius) a set number of times another; type the number. |
+| <img src="../icons/equal.svg" width="24" alt=""> **Equal** (`E`) | Two lines the same length, two circles/arcs the same radius, or a circle/arc's radius as long as a line. |
+| <img src="../icons/ratio.svg" width="24" alt=""> **Ratio** | One line (or radius) a set number of times another (a line and a radius too); type the number. |
 | <img src="../icons/midpoint.svg" width="24" alt=""> **Midpoint** | A point at the middle of a line. |
 | <img src="../icons/concentric.svg" width="24" alt=""> **Concentric** | Two circles/arcs sharing a centre. |
 | <img src="../icons/symmetric.svg" width="24" alt=""> **Symmetric** | Two points (or lines, circles, arcs) mirror images across a line. |
 | <img src="../icons/collinear.svg" width="24" alt=""> **Collinear** | Two lines on the same straight line. |
-| <img src="../icons/fix.svg" width="24" alt=""> **Fix/Unfix** (`Shift+F`) | Lock geometry where it is (a padlock shows), or unlock it. |
+| <img src="../icons/fix.svg" width="24" alt=""> **Fix/Unfix** (`Shift+F`) | Lock geometry where it is (a padlock shows), or unlock it. Picked together, they're all fixed (or all freed, if all are fixed). Refused if fixing would conflict with constraints; constraints it makes redundant show in the status bar. |
 | <img src="../icons/group.svg" width="24" alt=""> **Group** (`Ctrl+G`) | Hold curves and points rigidly together: they keep their places relative to each other, moving and turning as one. Click them (or drag a box), then Enter. |
 
 ---
