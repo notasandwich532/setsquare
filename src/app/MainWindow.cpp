@@ -28,6 +28,8 @@
 #include <QClipboard>
 #include <QCursor>
 #include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QSpinBox>
 #include <QCheckBox>
 #include <QDialog>
@@ -93,6 +95,9 @@ protected:
 };
 }  // namespace
 
+// (a script's form: see below)
+bool askForm(QWidget* parent, const QString& title, const QString& description, std::vector<script::AskField>& fields);
+
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
     , m_doc(new Document(this))
@@ -148,6 +153,9 @@ MainWindow::MainWindow(QWidget* parent)
     hooks.message = [this](const QString& text) { statusBar()->showMessage(text, 5000); };
     hooks.presentation = [this] { return m_view->presentation(); };
     hooks.setPresentation = [this](bool on) { m_view->setPresentation(on); };
+    hooks.ask = [this](const QString& title, const QString& description, std::vector<script::AskField>& fields) {
+        return askForm(this, title, description, fields);
+    };
     script::setUiHooks(std::move(hooks));
 
     createActions();
@@ -467,6 +475,76 @@ void MainWindow::newSketch()
 namespace
 {
 const QString kSketchMime = QStringLiteral("application/x-setsquare-sketch");
+}
+
+// A script's form (setsquare.app.ask): its fields, each as its kind; OK fills them in.
+bool askForm(QWidget* parent, const QString& title, const QString& description, std::vector<script::AskField>& fields)
+{
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("askDialog"));
+    dialog.setWindowTitle(title);
+    auto* form = new QFormLayout(&dialog);
+    if (!description.isEmpty()) {
+        auto* about = new QLabel(description, &dialog);
+        about->setWordWrap(true);
+        form->addRow(about);
+    }
+    std::vector<QWidget*> inputs;
+    for (const script::AskField& f : fields) {
+        QWidget* input = nullptr;
+        switch (f.kind) {
+            case script::AskField::Kind::Number: {
+                auto* box = new ExpressionSpinBox(&dialog);
+                box->setRange(-1e9, 1e9);
+                box->setDecimals(4);
+                box->setValue(f.value.toDouble());
+                input = box;
+                break;
+            }
+            case script::AskField::Kind::Whole: {
+                auto* box = new QSpinBox(&dialog);
+                box->setRange(-1000000000, 1000000000);
+                box->setValue(f.value.toInt());
+                input = box;
+                break;
+            }
+            case script::AskField::Kind::Check: {
+                auto* box = new QCheckBox(&dialog);
+                box->setChecked(f.value.toBool());
+                input = box;
+                break;
+            }
+            case script::AskField::Kind::Text: input = new QLineEdit(f.value.toString(), &dialog); break;
+            case script::AskField::Kind::Choice: {
+                auto* box = new QComboBox(&dialog);
+                box->addItems(f.choices);
+                box->setCurrentText(f.value.toString());
+                input = box;
+                break;
+            }
+        }
+        input->setObjectName(f.name);
+        form->addRow(f.label, input);
+        inputs.push_back(input);
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) {
+        return false;
+    }
+    for (size_t i = 0; i < fields.size(); ++i) {
+        script::AskField& f = fields[i];
+        switch (f.kind) {
+            case script::AskField::Kind::Number: f.value = static_cast<QDoubleSpinBox*>(inputs[i])->value(); break;
+            case script::AskField::Kind::Whole: f.value = static_cast<QSpinBox*>(inputs[i])->value(); break;
+            case script::AskField::Kind::Check: f.value = static_cast<QCheckBox*>(inputs[i])->isChecked(); break;
+            case script::AskField::Kind::Text: f.value = static_cast<QLineEdit*>(inputs[i])->text(); break;
+            case script::AskField::Kind::Choice: f.value = static_cast<QComboBox*>(inputs[i])->currentText(); break;
+        }
+    }
+    return true;
 }
 
 void MainWindow::importDrawing(const QString& given)

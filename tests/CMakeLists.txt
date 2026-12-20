@@ -54,6 +54,7 @@ add_executable(app_tests
     app/test_modify_tools.cpp
     app/test_page.cpp
     app/test_pages.cpp
+    app/test_plugins.cpp
     app/test_parameters.cpp
     app/test_project_tool.cpp
     app/test_recent_files.cpp

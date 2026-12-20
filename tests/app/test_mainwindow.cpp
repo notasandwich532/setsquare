@@ -1,12 +1,18 @@
 // Main window behaviour: the right-click recent-tools menu.
 
 #include "MainWindow.h"
+#include "PythonHost.h"
 #include "SketchView.h"
 #include "ToolSearch.h"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <QApplication>
+#include <QComboBox>
+#include <QDialog>
+#include <QDoubleSpinBox>
+#include <QSpinBox>
+#include <QTimer>
 #include <QDir>
 #include <QPainter>
 #include <QLineEdit>
@@ -201,4 +207,30 @@ TEST_CASE("The sketch toolbar shows one icon per kind of tool, the rest in its m
         circles->menu()->close();
         CHECK(shot.save(QDir(dir).filePath(QStringLiteral("toolbar.png"))));
     }
+}
+
+TEST_CASE("A script's form (app.ask): its fields shown, what's typed comes back", "[mainwindow][plugins]")
+{
+    MainWindow window;
+    window.show();
+    QTimer::singleShot(0, [] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(dialog != nullptr);
+        CHECK(dialog->windowTitle() == "Spur gear");
+        auto* module = dialog->findChild<QDoubleSpinBox*>("module");
+        auto* teeth = dialog->findChild<QSpinBox*>("teeth");
+        auto* profile = dialog->findChild<QComboBox*>("profile");
+        REQUIRE(module != nullptr);
+        REQUIRE(teeth != nullptr);
+        REQUIRE(profile != nullptr);
+        module->setValue(1.5);
+        teeth->setValue(24);
+        profile->setCurrentText("stub");
+        dialog->accept();
+    });
+    const script::RunResult r = script::runConsole(QStringLiteral(
+        "v = app.ask('Spur gear', module=1.0, teeth=20, profile=['standard', 'stub'])\n"
+        "assert v == {'module': 1.5, 'teeth': 24, 'profile': 'stub'}, v"));
+    INFO(r.error.toStdString());
+    CHECK(r.ok);
 }

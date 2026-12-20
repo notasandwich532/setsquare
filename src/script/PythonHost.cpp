@@ -3751,7 +3751,85 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             "presentation", [](const AppH&) { return ui().presentation(); },
             [](const AppH&, bool on) { ui().setPresentation(on); },
             "Presentation view: the drawing as it will look (strokes at full strength, no constraints).")
-        .def("message", [](const AppH&, const std::string& text) { ui().message(QString::fromStdString(text)); });
+        .def("message", [](const AppH&, const std::string& text) { ui().message(QString::fromStdString(text)); })
+        .def("ask", [](const AppH&, const std::string& title, py::object description, py::kwargs fields) -> py::object {
+            // The fields, in the order given, each its kind from its default.
+            std::vector<script::AskField> asked;
+            for (const auto& [key, value] : fields) {
+                script::AskField f;
+                f.name = QString::fromStdString(key.cast<std::string>());
+                QString label = f.name;
+                label.replace(QLatin1Char('_'), QLatin1Char(' '));
+                if (!label.isEmpty()) {
+                    label[0] = label[0].toUpper();
+                }
+                f.label = label;
+                if (py::isinstance<py::bool_>(value)) {
+                    f.kind = script::AskField::Kind::Check;
+                    f.value = value.cast<bool>();
+                }
+                else if (py::isinstance<py::int_>(value)) {
+                    f.kind = script::AskField::Kind::Whole;
+                    f.value = value.cast<int>();
+                }
+                else if (py::isinstance<py::float_>(value)) {
+                    f.kind = script::AskField::Kind::Number;
+                    f.value = value.cast<double>();
+                }
+                else if (py::isinstance<py::str>(value)) {
+                    f.kind = script::AskField::Kind::Text;
+                    f.value = QString::fromStdString(value.cast<std::string>());
+                }
+                else if ((py::isinstance<py::list>(value) || py::isinstance<py::tuple>(value)) && py::len(value) > 0) {
+                    f.kind = script::AskField::Kind::Choice;
+                    for (py::handle c : value) {
+                        f.choices << QString::fromStdString(py::str(c).cast<std::string>());
+                    }
+                    f.value = f.choices.front();
+                }
+                else {
+                    throw py::type_error(key.cast<std::string>() + ": a number (int or float), a bool, a str, or a "
+                                         "list of choices, as its default");
+                }
+                asked.push_back(std::move(f));
+            }
+            // What was entered last time in this form (this session), where it still fits.
+            static std::map<std::string, std::map<QString, QVariant>> remembered;
+            auto& last = remembered[title];
+            for (script::AskField& f : asked) {
+                if (const auto it = last.find(f.name); it != last.end()
+                    && (f.kind != script::AskField::Kind::Choice || f.choices.contains(it->second.toString()))) {
+                    f.value = it->second;
+                }
+            }
+            // With a window: the form (None if it's cancelled). Without (setsquare-cli): the defaults.
+            if (g_ui.ask) {
+                const QString about = description.is_none() ? QString() : QString::fromStdString(description.cast<std::string>());
+                if (!g_ui.ask(QString::fromStdString(title), about, asked)) {
+                    return py::none();
+                }
+                for (const script::AskField& f : asked) {
+                    last[f.name] = f.value;
+                }
+            }
+            py::dict out;
+            for (const script::AskField& f : asked) {
+                const std::string key = f.name.toStdString();
+                switch (f.kind) {
+                    case script::AskField::Kind::Check: out[key.c_str()] = f.value.toBool(); break;
+                    case script::AskField::Kind::Whole: out[key.c_str()] = f.value.toInt(); break;
+                    case script::AskField::Kind::Number: out[key.c_str()] = f.value.toDouble(); break;
+                    default: out[key.c_str()] = f.value.toString().toStdString(); break;
+                }
+            }
+            return out;
+        }, py::arg("title"), py::arg("description") = py::none(),
+           "Ask for values in a form: app.ask(\"Spur gear\", module=1.0, teeth=20, metric=True, name=\"G1\", "
+           "profile=[\"standard\", \"stub\"]). Each field's kind comes from its default: a float a number box "
+           "(sums and parameters are worked out), an int a whole number, a bool a tick box, a str a line of text, a "
+           "list a choice (its first the default). Returns a dict of what was entered (field: value), or None if it "
+           "was cancelled. A form remembers what was entered last (this session). Without a window (setsquare-cli) "
+           "it returns the defaults, so the script runs on as it would.");
     m.attr("app") = AppH{};
 
     // Output hook used by the host's sys.stdout / sys.stderr replacements.

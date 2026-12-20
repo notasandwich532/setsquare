@@ -4,9 +4,11 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVariant>
 
 #include <functional>
 #include <set>
+#include <vector>
 
 class Document;
 
@@ -18,9 +20,29 @@ class Document;
 namespace script
 {
 
+// A field of a form a script asks to be filled in (setsquare.app.ask).
+struct AskField
+{
+    enum class Kind
+    {
+        Number,  // a float: a number box (sums and parameters worked out)
+        Whole,   // an int
+        Check,   // a bool
+        Text,    // a str
+        Choice,  // one of `choices` (a str)
+    };
+    QString name;   // as the script named it
+    QString label;  // as shown
+    Kind kind = Kind::Number;
+    QVariant value;  // what it starts as; what was entered when the form's accepted
+    QStringList choices;
+};
+
 // UI hooks for `setsquare.app`; absent when running headless.
 struct UiHooks
 {
+    // A form: false if it was cancelled (else `fields` hold what was entered).
+    std::function<bool(const QString& title, const QString& description, std::vector<AskField>& fields)> ask;
     std::function<void()> fit;
     std::function<std::set<core::Id>()> selection;
     std::function<void(const std::set<core::Id>&)> select;
