@@ -32,7 +32,7 @@ std::string toJson(const Sketch& sketch, bool compact = false, const std::vector
 
 // Throws SketchError with a readable message for malformed or unsupported files. The stored
 // command history, if any, goes to *history.
-// ecorder: set to the version its history was recorded by (0: before versions were saved).
+// `recorder`: set to the version its history was recorded by (0: before versions were saved).
 Sketch fromJson(const std::string& text, std::vector<std::string>* history = nullptr, int* recorder = nullptr);
 
 // Files of several pages (each a drawing of its own: see Document). The first page is the file's

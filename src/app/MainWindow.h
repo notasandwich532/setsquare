@@ -28,7 +28,7 @@ public:
     bool openFile(const QString& path);  // reports errors in a dialog
     void runScript(const QString& path);  // in the Python console
     // Work autosaved by a session that didn't close (see Recovery): offers the newest back. True if
-    // it was recovered into this window. (older: for tests; empty: the app's own.)
+    // it was recovered into this window. (`folder`: for tests; empty: the app's own.)
     bool offerRecovery(const QString& folder = {});
     // File > Open Recent: newest first (full paths, in the app's settings).
     static QStringList recentFiles();

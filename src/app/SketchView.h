@@ -272,9 +272,9 @@ private:
     void drawPage(QPainter& painter) const;  // the sheet (see core::Page)
     // What's behind the drawing: the background, reference images, the grid and the page.
     void drawBackdrop(QPainter& painter) const;
-    // Paints parts of ase (a picture of the whole canvas; device pixels) afresh: what's behind,
+    // Paints parts of `base` (a picture of the whole canvas; device pixels) afresh: what's behind,
     // then the drawing, in bands painted by several threads at once.
-    // origin: where the window's top left is in ase (device pixels); ackdrop: what's
+    // origin: where the window's top left is in `base` (device pixels); `backdrop`: what's
     // behind too (else only the drawing, on whatever's there).
     void paintAreas(QImage& base, const std::vector<QRect>& areas, QPoint origin, bool backdrop);
     // While nothing's happening: the picture's margin painted, a strip at a time, then the

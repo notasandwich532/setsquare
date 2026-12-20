@@ -217,7 +217,7 @@ enum class ConstraintType
                     // params = {anchor distance, then each further point's place from the
                     // anchors, then each circle's radius} (see core/Groups.h)
     Ratio,          // (line, line) lengths, or (circle|arc, circle|arc) radii: the first is 
-                    // alue times the second (value > 0; editable like a dimension's)
+                    // `value` times the second (value > 0; editable like a dimension's)
 
     // Dimensions (driving, carry a value)
     Distance,            // (point, point), (point, line), or (line) for its length
