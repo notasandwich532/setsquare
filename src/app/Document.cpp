@@ -736,11 +736,73 @@ void Document::setLayerVisible(core::Id layer, bool visible)
                  .arg(Editor::layerName(m_sketch, layer), visible ? QStringLiteral("True") : QStringLiteral("False")));
 }
 
+namespace
+{
+// A solve that couldn't go straight to new sizes (from far off, the solver may not find its way:
+// ten times as big, say), tried again in steps: the dimensions that changed taken from where they
+// were to where they're going (by the same factor each step, for sizes), solved as each goes. Their
+// expressions are left off on the way (or what follows the parameters would put them straight back).
+// True if it got there: `working` solved, at its own sizes.
+bool solveInSteps(const core::Sketch& before, core::Sketch& working)
+{
+    struct Change
+    {
+        core::Id id;
+        double from, to;
+        std::string expression;
+    };
+    std::vector<Change> changes;
+    for (const auto& [id, c] : working.constraints()) {
+        if (!core::hasValue(c.type) || core::isFeature(c.type) || c.driven || !before.hasConstraint(id)) {
+            continue;
+        }
+        const double was = before.constraint(id).value;
+        if (std::abs(was - c.value) > 1e-9 * std::max(1.0, std::abs(c.value))) {
+            changes.push_back({id, was, c.value, c.expression});
+        }
+    }
+    if (changes.empty()) {
+        return false;
+    }
+    for (const int steps : {8, 32}) {
+        core::Sketch s = working;
+        for (const Change& c : changes) {
+            s.setConstraintExpression(c.id, {});
+        }
+        bool ok = true;
+        for (int i = 1; i <= steps && ok; ++i) {
+            const double t = static_cast<double>(i) / steps;
+            for (const Change& c : changes) {
+                const double v = c.from > 0 && c.to > 0 ? c.from * std::pow(c.to / c.from, t) : c.from + (c.to - c.from) * t;
+                try {
+                    s.setConstraintValue(c.id, i == steps ? c.to : v);
+                }
+                catch (const core::SketchError&) {
+                    ok = false;  // (a value on the way it can't have)
+                }
+            }
+            ok = ok && core::solve(s).ok;
+        }
+        if (ok) {
+            for (const Change& c : changes) {
+                s.setConstraintExpression(c.id, c.expression);
+            }
+            working = std::move(s);
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+
 bool Document::commitChecked(core::Sketch working, QString* error, const std::vector<core::Id>& hold,
                              const std::vector<core::Id>& edited)
 {
     // Writes back on success.
     core::SolveResult result = hold.empty() ? core::solve(working) : core::solveHolding(working, hold);
+    if (result.failedLayers.contains(working.activeLayer()) && solveInSteps(m_sketch, working)) {
+        result = hold.empty() ? core::solve(working) : core::solveHolding(working, hold);
+    }
     QString problem;
     std::vector<core::Id> blamed;  // the constraints in the way
     auto newOnes = [](const std::vector<core::Id>& now, const std::vector<core::Id>& before) {

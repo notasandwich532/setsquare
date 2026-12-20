@@ -43,3 +43,25 @@ try:
 except ValueError as e:
     assert "whole" in str(e), e
 print("ok, patterns")
+
+# (Found in a drawing driven by one parameter.) Big jumps in a parameter: solved in steps when the
+# solver can't go straight there, and back to the same shape.
+doc.new()
+s.parameter("ab", 100)
+p0 = s.point(0, 0)
+p0.fixed = True
+tri = [s.line(p0, s.point(100, 0)), None, None]
+tri[1] = s.line(tri[0].p2, s.point(50, 80))
+tri[2] = s.line(tri[1].p2, p0)
+s.horizontal(tri[0])
+s.distance(tri[0], value=100).value = "ab"
+s.distance(tri[1], value=94).value = "ab * 0.94"
+s.distance(tri[2], value=94).value = "ab * 0.94"
+k = s.circular_pattern(tri, p0, count=6)
+def shape():
+    return sorted((round(p.x, 6), round(p.y, 6)) for p in s.points)
+start = shape()
+for v in (10, 100, 1, 100, 1000, 100):
+    s.parameter("ab", v)
+assert shape() == start
+print("ok, big jumps")
