@@ -18,6 +18,8 @@
 - `GCS.cpp`, `System::makeReducedJacobian`: each constraint's gradient is taken only for its own
   parameters (the rest are zero), not every parameter of the system, which with thousands of
   each was millions of calls. Search for "(setsquare:".
+- `GCS.h`/`GCS.cpp`, `System::maxError`: the largest driving constraint's error as things stand,
+  to tell an already-solved sketch without diagnosing it. Search for "(setsquare)".
 - `shim/` provides stand-ins for the FreeCAD headers PlaneGCS pulls in
   (`SketcherGlobal.h`, `Base/Console.h`, `Base/Tools.h`, `FCConfig.h`, `boost_graph_adjacency_list.hpp`).
 

@@ -2586,6 +2586,33 @@ void Solver::endDrag()
     d->dragging = false;
 }
 
+bool Solver::satisfied() const
+{
+    // (lengths in mm: a millionth of a micron)
+    return d->sys.maxError() < 1e-9;
+}
+
+bool alreadySolved(Sketch& sketch)
+{
+    if (feature::placeOffsetPoints(sketch)) {
+        return false;  // (offsets moved: what's tied to them may have to)
+    }
+    if (sketch.layers().size() == 1) {
+        sketch.syncProjections();
+        if (!Solver(sketch).satisfied()) {
+            return false;
+        }
+    }
+    else {
+        for (Id layer : solveOrder(sketch)) {
+            if (sketch.syncProjections(layer) || !Solver(sketch, layer).satisfied()) {
+                return false;
+            }
+        }
+    }
+    return !parameters::measure(sketch);  // (a driven parameter something follows changed: solve)
+}
+
 SolveResult solveOnce(Sketch& sketch);
 
 SolveResult solve(Sketch& sketch)

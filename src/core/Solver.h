@@ -39,6 +39,9 @@ public:
 
     // Full solve with diagnosis (DOF, conflicts, per-entity constrainedness).
     SolveResult solve();
+    // Whether every constraint holds as things stand (nothing to move), found without diagnosing
+    // or solving: quick.
+    bool satisfied() const;
 
     // Copies solved positions/radii into the sketch.
     void writeBack(Sketch& sketch) const;
@@ -70,6 +73,11 @@ private:
 // one (each on its own: nothing ties them but projections), those projected from first, each
 // written back if it solved; the result is all of theirs together.
 SolveResult solve(Sketch& sketch);
+
+// Whether solving would change nothing (every constraint holds, offsets and driven dimensions
+// are up to date): then solve() need only be run for what it reports (DOF, conflicts...). Much
+// quicker than solving a big drawing. May tidy what solve would (offsets' points, driven values).
+bool alreadySolved(Sketch& sketch);
 
 // Like solve, but where the sketch has freedom left, the given points stay put if they can
 // (e.g. a pattern's source when its spacing changes, so the copies move instead).

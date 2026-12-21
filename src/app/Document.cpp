@@ -872,7 +872,7 @@ bool Document::commitChecked(core::Sketch working, QString* error, const std::ve
         return out;
     };
     const std::vector<core::Id> conflictingNow = mine(working, result.conflicting);
-    const std::vector<core::Id> conflictingBefore = mine(m_sketch, m_result.conflicting);
+    const std::vector<core::Id> conflictingBefore = mine(m_sketch, solveResult().conflicting);
     const std::vector<core::Id> redundantNow = mine(working, result.redundant);
     const std::vector<core::Id> redundantBefore = mine(m_sketch, m_result.redundant);
     if (conflictingNow.size() > conflictingBefore.size()) {
@@ -911,6 +911,7 @@ bool Document::commitChecked(core::Sketch working, QString* error, const std::ve
     core::regions::refreshFills(working);
     commit(std::move(working));
     m_result = std::move(result);
+    m_resultStale = false;
     emit changed();
     return true;
 }
@@ -1247,6 +1248,10 @@ void Document::endTransaction()
     m_historyBeforeTransaction = {};
     m_pagesBeforeTransaction = {};
     m_transactionChanged = false;
+    if (m_resultStale) {
+        solveResult();  // (what the edits in it left: worked out once, now)
+        emit changed();
+    }
 }
 
 void Document::commit(core::Sketch next)
@@ -1313,13 +1318,33 @@ void Document::reset(core::Sketch sketch)
     emit fileStateChanged();
 }
 
+const core::SolveResult& Document::solveResult() const
+{
+    if (m_resultStale) {
+        core::Sketch copy = m_sketch;  // (solved already: only what the solve reports is wanted)
+        m_result = core::solve(copy);
+        m_resultStale = false;
+    }
+    return m_result;
+}
+
 void Document::resolve(const core::Sketch* before)
 {
     core::feature::syncPatternTexts(m_sketch);  // (patterns' text copies, as their originals are)
-    m_result = core::solve(m_sketch);
+    // In a transaction (a script or plugin running: edit after edit), an edit that leaves
+    // everything solved (new geometry where it belongs) isn't diagnosed now: that's most of a
+    // solve's time, and grows with the drawing. What it would report is worked out when asked.
+    if (inTransaction() && core::alreadySolved(m_sketch)) {
+        m_resultStale = true;
+    }
+    else {
+        m_result = core::solve(m_sketch);
+        m_resultStale = false;
+    }
     textshapes::refreshPathTexts(m_sketch);  // text along a curve follows it
     if (textshapes::fitBoxes(m_sketch)) {    // boxes that grow with their text (a new width: new lines)
         m_result = core::solve(m_sketch);
+        m_resultStale = false;
         textshapes::refreshPathTexts(m_sketch);
     }
     if (before) {

@@ -1688,6 +1688,18 @@ void System::calculateNormalAtPoint(const Curve& crv, const Point& p, double& rt
     rtnY = n1.y;
 }
 
+// (setsquare) See GCS.h.
+double System::maxError()
+{
+    double worst = 0.0;
+    for (Constraint* c : clist) {
+        if (c->isDriving()) {
+            worst = std::max(worst, std::abs(c->error()));
+        }
+    }
+    return worst;
+}
+
 double System::calculateConstraintErrorByTag(int tagId)
 {
     int cnt = 0;         // how many constraints have been accumulated

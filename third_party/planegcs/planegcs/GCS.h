@@ -607,6 +607,9 @@ public:
     // If there's only one, a signed value is returned.
     // Effectively, it calculates the error of a UI constraint
     double calculateConstraintErrorByTag(int tagId);
+    // (setsquare) The largest error of any driving constraint as the parameters stand (0: all
+    // satisfied), without diagnosing or solving.
+    double maxError();
 
     void rescaleConstraint(int id, double coeff);
 

@@ -25,7 +25,9 @@ public:
     ~Document() override;
 
     const core::Sketch& sketch() const { return m_sketch; }
-    const core::SolveResult& solveResult() const { return m_result; }
+    // (In a transaction, an edit that left everything solved isn't diagnosed: what this says is
+    // worked out when it's asked for, or the transaction ends.)
+    const core::SolveResult& solveResult() const;
 
     // Applies an edit as one undoable step. Exceptions from the edit (e.g. SketchError) leave
     // the sketch untouched and propagate to the caller. Not recorded: for tests and internals.
@@ -282,7 +284,8 @@ private:
     void followProjections();  // while dragging
 
     core::Sketch m_sketch;
-    core::SolveResult m_result;
+    mutable core::SolveResult m_result;
+    mutable bool m_resultStale = false;  // (see solveResult)
 
     // Each history entry remembers its revision so undoing back to the saved state counts as
     // unmodified.
