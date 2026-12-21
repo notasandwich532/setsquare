@@ -1,5 +1,7 @@
 #include "MainWindow.h"
 
+#include "BusyNotice.h"
+
 #include "ImportDialog.h"
 #include "Recovery.h"
 #include "Images.h"
@@ -157,6 +159,10 @@ MainWindow::MainWindow(QWidget* parent)
     hooks.ask = [this](const QString& title, const QString& description, std::vector<script::AskField>& fields) {
         return askForm(this, title, description, fields);
     };
+    // A script taking a while: a notice saying so, with Cancel; the window kept responsive.
+    auto* busy = new BusyNotice(this);
+    hooks.busy = [busy](const QString& what) { return busy->pump(what); };
+    hooks.idle = [busy] { busy->finish(); };
     script::setUiHooks(std::move(hooks));
 
     createActions();

@@ -20,6 +20,8 @@ setsquare_warnings(drawdoc)
 
 # Everything else except main() lives in a library so GUI tests can drive the real widgets.
 add_library(setsquare_lib STATIC
+    BusyNotice.cpp
+    BusyNotice.h
     ColorBar.cpp
     ColorBar.h
     FileAssociation.cpp

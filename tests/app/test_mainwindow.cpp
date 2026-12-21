@@ -7,6 +7,7 @@
 #include "ToolSearch.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <QApplication>
 #include <QComboBox>
@@ -14,6 +15,9 @@
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QLabel>
+#include <QPushButton>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -296,4 +300,111 @@ TEST_CASE("What a plugin made: right-click, Edit: its form again, from what it w
     }
     CHECK(radii == std::vector<double>{12.0});
     CHECK(doc.sketch().generated().size() == 1);
+}
+
+TEST_CASE("A plugin making many things: the window hears of it once, at the end", "[mainwindow][plugins]")
+{
+    QTemporaryDir dir;
+    const QString plugin = dir.filePath("many.py");
+    {
+        QFile f(plugin);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write("# name: Many\n"
+                "for i in range(150):\n"
+                "    a = s.line((i, 0), (i, 10))\n"
+                "    s.arc((i, 20), (i + 0.4, 20), (i, 20.4))\n");
+    }
+    MainWindow window;
+    window.resize(1000, 700);
+    window.show();
+    auto* view = window.findChild<SketchView*>();
+    REQUIRE(view != nullptr);
+    const Document& doc = view->document();
+    int changes = 0;
+    QObject::connect(&doc, &Document::changed, [&] { ++changes; });
+    QElapsedTimer took;
+    took.start();
+    REQUIRE(script::runPlugin(plugin).ok);
+    const qint64 ms = took.elapsed();
+    WARN("300 curves made by a plugin in the window: " << ms << " ms");
+    CHECK(changes == 1);
+    CHECK(doc.solveResult().dof == 150 * 4 + 150 * 6 - 150);  // (lines 4; arcs: 3 points, ends on its circle)
+    CHECK(doc.sketch().generated().size() == 1);
+}
+
+TEST_CASE("A plugin taking a while: a notice with Cancel; cancelled, what it did is undone", "[mainwindow][plugins]")
+{
+    const bool byKey = GENERATE(false, true);
+    QTemporaryDir dir;
+    const QString plugin = dir.filePath("slow.py");
+    {
+        QFile f(plugin);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write("# name: Slow Thing\n"
+                "import time\n"
+                "s.line((0, 0), (10, 0))\n"
+                "end = time.time() + 10\n"
+                "while time.time() < end:\n"
+                "    pass\n"  // (plain Python: no API calls to notice it by)
+                "s.line((0, 5), (10, 5))\n");
+    }
+    MainWindow window;
+    window.resize(1000, 700);
+    window.show();
+    auto* view = window.findChild<SketchView*>();
+    REQUIRE(view != nullptr);
+    const Document& doc = view->document();
+    const bool couldUndo = doc.canUndo();
+    auto* notice = window.findChild<QWidget*>("busyNotice");
+    REQUIRE(notice != nullptr);
+    bool shown = false;
+    QString said;
+    QTimer::singleShot(900, [&] {  // (fires inside the script: the notice keeps the window going)
+        shown = notice->isVisible();
+        said = notice->findChild<QLabel*>()->text();
+        if (byKey) {
+            QTest::keyClick(view, Qt::Key_Escape);  // (Esc, wherever it's pressed)
+        }
+        else {
+            QTest::mouseClick(notice->findChild<QPushButton*>("busyCancel"), Qt::LeftButton);
+        }
+    });
+    QElapsedTimer took;
+    took.start();
+    const script::RunResult r = script::runPlugin(plugin);
+    CHECK(took.elapsed() < 5000);  // (stopped, not run its ten seconds)
+    CHECK(shown);
+    CHECK(said.contains("Slow Thing"));
+    CHECK(!r.ok);
+    CHECK(!notice->isVisible());
+    int lines = 0;
+    for (const auto& [id, e] : doc.sketch().entities()) {
+        lines += e.kind() == core::EntityKind::Line && !doc.sketch().isReference(id);
+    }
+    CHECK(lines == 0);  // (the first line undone too; the axes aren't counted)
+    CHECK(doc.sketch().generated().empty());
+    CHECK(doc.canUndo() == couldUndo);  // (no step for it)
+}
+
+TEST_CASE("A quick plugin: no notice", "[mainwindow][plugins]")
+{
+    QTemporaryDir dir;
+    const QString plugin = dir.filePath("quick.py");
+    {
+        QFile f(plugin);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write("# name: Quick\ns.line((0, 0), (10, 0))\n");
+    }
+    MainWindow window;
+    window.show();
+    auto* notice = window.findChild<QWidget*>("busyNotice");
+    REQUIRE(notice != nullptr);
+    bool everShown = false;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, [&] { everShown = everShown || notice->isVisible(); });
+    poll.start(10);
+    REQUIRE(script::runPlugin(plugin).ok);
+    QCoreApplication::processEvents();
+    CHECK(!everShown);
+    CHECK(!notice->isVisible());
 }

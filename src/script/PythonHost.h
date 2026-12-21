@@ -44,6 +44,12 @@ struct UiHooks
 {
     // A form: false if it was cancelled (else `fields` hold what was entered).
     std::function<bool(const QString& title, const QString& description, std::vector<AskField>& fields)> ask;
+    // A script running a while (half a second on): called every tenth of a second or so from
+    // inside it, between its lines, to show that it's running (`what`) and keep the window
+    // responsive. False: stop it (Cancel); it stops at once, and what it did is undone. `idle`:
+    // it's over (or waiting on a form).
+    std::function<bool(const QString& what)> busy;
+    std::function<void()> idle;
     std::function<void()> fit;
     std::function<std::set<core::Id>()> selection;
     std::function<void(const std::set<core::Id>&)> select;

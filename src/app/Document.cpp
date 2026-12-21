@@ -68,7 +68,7 @@ void Document::modify(const QString& /*label*/, const std::function<void(core::S
     const core::Sketch before = m_sketch;
     commit(std::move(working));
     resolve(&before);
-    emit changed();
+    notifyChanged();
 }
 
 void Document::edit(const QString& /*label*/, const std::function<void(Editor&)>& fn)
@@ -86,7 +86,7 @@ void Document::edit(const QString& /*label*/, const std::function<void(Editor&)>
     const core::Sketch before = m_sketch;
     commit(std::move(working));
     resolve(&before);
-    emit changed();
+    notifyChanged();
     record(python.join(QLatin1Char('\n')));
 }
 
@@ -731,7 +731,7 @@ void Document::setActiveSublayer(core::Id sublayer)
         return;
     }
     m_sketch.setActiveSublayer(sublayer);
-    emit changed();
+    notifyChanged();
     announce(QStringLiteral("s.sublayer = %1").arg(Editor::sublayerName(m_sketch, sublayer)));
 }
 
@@ -741,7 +741,7 @@ void Document::setSublayerVisible(core::Id sublayer, bool visible)
         return;
     }
     m_sketch.setSublayerVisible(sublayer, visible);
-    emit changed();
+    notifyChanged();
     announce(QStringLiteral("s.show_sublayer(%1, %2)")
                  .arg(Editor::sublayerName(m_sketch, sublayer), visible ? QStringLiteral("True") : QStringLiteral("False")));
 }
@@ -763,7 +763,7 @@ void Document::setActiveLayer(core::Id layer)
         return;
     }
     m_sketch.setActiveLayer(layer);
-    emit changed();
+    notifyChanged();
     announce(QStringLiteral("s.layer = %1").arg(Editor::layerName(m_sketch, layer)));
 }
 
@@ -773,7 +773,7 @@ void Document::setLayerVisible(core::Id layer, bool visible)
         return;
     }
     m_sketch.setLayerVisible(layer, visible);
-    emit changed();
+    notifyChanged();
     announce(QStringLiteral("s.show_layer(%1, %2)")
                  .arg(Editor::layerName(m_sketch, layer), visible ? QStringLiteral("True") : QStringLiteral("False")));
 }
@@ -912,7 +912,7 @@ bool Document::commitChecked(core::Sketch working, QString* error, const std::ve
     commit(std::move(working));
     m_result = std::move(result);
     m_resultStale = false;
-    emit changed();
+    notifyChanged();
     return true;
 }
 
@@ -944,7 +944,7 @@ void Document::moveLabel(core::Id dimension, double dx, double dy)
     }
     m_dragMoved = true;
     m_labelDimension = dimension;
-    emit changed();
+    notifyChanged();
 }
 
 void Document::endLabelDrag()
@@ -1046,7 +1046,7 @@ void Document::dragTo(double dx, double dy)
         m_dragMoved = true;
         m_dragDx = dx;
         m_dragDy = dy;
-        emit changed();
+        notifyChanged();
     }
 }
 
@@ -1070,7 +1070,7 @@ void Document::dragMove(double dx, double dy, double angle, core::Vec2 about)
         m_dragMoved = false;  // (back where it began, for now)
         m_dragSolver = std::make_unique<core::Solver>(m_sketch, m_sketch.activeLayer());
         m_dragSolver->beginDrag(m_dragPoints);
-        emit changed();
+        notifyChanged();
     }
     const core::Affine t = Editor::moveMap(dx, dy, angle, about);
     if (m_dragSolver->dragMap([&](core::Vec2 p) { return t.apply(p); })) {
@@ -1095,7 +1095,7 @@ void Document::dragMove(double dx, double dy, double angle, core::Vec2 about)
         m_dragDy = dy;
         m_dragAngle = angle;
         m_dragAbout = about;
-        emit changed();
+        notifyChanged();
     }
 }
 
@@ -1158,7 +1158,7 @@ void Document::endDrag()
     m_beforeDrag = {};
     m_dragDropped.clear();
     resolve();
-    emit changed();
+    notifyChanged();
 }
 
 void Document::cancelDrag()
@@ -1171,7 +1171,7 @@ void Document::cancelDrag()
     m_beforeDrag = {};
     m_dragDropped.clear();
     resolve();
-    emit changed();
+    notifyChanged();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1192,7 +1192,7 @@ void Document::undo()
     m_undo.pop_back();
     resolve();
     emit pagesChanged();
-    emit changed();
+    notifyChanged();
     emit undoStateChanged();
     emit fileStateChanged();
     announce(QStringLiteral("doc.undo()"));
@@ -1212,7 +1212,7 @@ void Document::redo()
     m_redo.pop_back();
     resolve();
     emit pagesChanged();
-    emit changed();
+    notifyChanged();
     emit undoStateChanged();
     emit fileStateChanged();
     announce(QStringLiteral("doc.redo()"));
@@ -1235,6 +1235,28 @@ void Document::endTransaction()
     if (m_transactionDepth == 0 || --m_transactionDepth > 0) {
         return;
     }
+    if (std::exchange(m_abandon, false)) {
+        // As it was before it: nothing of it kept, nor an undo step for it.
+        m_dragSolver.reset();
+        m_sketch = std::move(m_beforeTransaction);
+        m_history = std::move(m_historyBeforeTransaction);
+        const bool pagesMoved = m_pages.size() != m_pagesBeforeTransaction.size() || m_shown != m_shownBeforeTransaction;
+        m_pages = std::move(m_pagesBeforeTransaction);
+        m_shown = m_shownBeforeTransaction;
+        m_revision = m_revisionBeforeTransaction;
+        m_beforeTransaction = {};
+        m_historyBeforeTransaction = {};
+        m_pagesBeforeTransaction = {};
+        m_transactionChanged = false;
+        m_resultStale = true;
+        m_changedPending = false;
+        if (pagesMoved) {
+            emit pagesChanged();
+        }
+        emit changed();
+        emit fileStateChanged();
+        return;
+    }
     if (m_transactionChanged) {
         m_revision = m_revisionBeforeTransaction;  // undo returns to the pre-transaction state
         // (one step: the pages as they were before it too)
@@ -1250,8 +1272,22 @@ void Document::endTransaction()
     m_transactionChanged = false;
     if (m_resultStale) {
         solveResult();  // (what the edits in it left: worked out once, now)
-        emit changed();
+        m_changedPending = true;
     }
+    if (std::exchange(m_changedPending, false)) {
+        emit changed();  // (once, for all its edits: see notifyChanged)
+    }
+}
+
+void Document::notifyChanged()
+{
+    // In a transaction (a script or plugin running), the panels and the view hear of it once, at
+    // its end: each edit rebuilding them all would take longer than the edits.
+    if (inTransaction()) {
+        m_changedPending = true;
+        return;
+    }
+    emit changed();
 }
 
 void Document::commit(core::Sketch next)
@@ -1313,7 +1349,7 @@ void Document::reset(core::Sketch sketch)
     }
     resolve();
     emit pagesChanged();
-    emit changed();
+    notifyChanged();
     emit undoStateChanged();
     emit fileStateChanged();
 }
@@ -1956,7 +1992,7 @@ void Document::pageEdit(const std::function<void()>& change)
         change();
     }
     emit pagesChanged();
-    emit changed();
+    notifyChanged();
 }
 
 void Document::forOtherPages(const std::function<void(core::Sketch&)>& change)
@@ -2009,7 +2045,7 @@ bool Document::showPage(int index, QString* error)
     stashShown();
     bringOut(index, std::move(shared), error);
     emit pagesChanged();
-    emit changed();
+    notifyChanged();
     recordShown();
     return true;
 }

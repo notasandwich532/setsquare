@@ -40,7 +40,10 @@
 #include <QDir>
 #include <QFileInfo>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <memory>
 
 namespace py = pybind11;
@@ -65,6 +68,88 @@ struct PluginRun
     bool askedAny = false;
 };
 PluginRun* g_run = nullptr;
+
+// A script running a while: the window kept responsive (and its Cancel heard) from inside it.
+// A thread asks Python, every tenth of a second, to call pumpBusy between the script's lines on
+// the main thread (Py_AddPendingCall): the window's events can't be handled any other way while
+// Python has the main thread, and even a loop of plain Python arithmetic is covered.
+struct Busy
+{
+    int depth = 0;   // (runs inside runs: a plugin from a script; one watch for them all)
+    int paused = 0;  // (a form open: it handles its own events)
+    QString what;
+    std::chrono::steady_clock::time_point since;
+    bool shown = false;
+    bool cancelled = false;
+    std::thread watch;
+    std::atomic<bool> stop{false};
+    std::atomic<bool> queued{false};
+};
+Busy g_busy;
+
+int pumpBusy(void*)
+{
+    g_busy.queued = false;
+    if (g_busy.depth == 0 || g_busy.paused > 0) {
+        return 0;
+    }
+    if (!g_busy.cancelled) {
+        if (!g_ui.busy || std::chrono::steady_clock::now() - g_busy.since < std::chrono::milliseconds(500)) {
+            return 0;
+        }
+        g_busy.shown = true;
+        g_busy.cancelled = !g_ui.busy(g_busy.what);
+    }
+    if (g_busy.cancelled) {
+        // (and again each time, till it's stopped: a plugin a script runs may stop at the first)
+        PyErr_SetString(PyExc_KeyboardInterrupt, "cancelled");
+        return -1;
+    }
+    return 0;
+}
+
+class BusyScope
+{
+public:
+    explicit BusyScope(const QString& what)
+    {
+        if (g_busy.depth++ > 0 || !g_ui.busy) {
+            return;
+        }
+        g_busy.what = what;
+        g_busy.since = std::chrono::steady_clock::now();
+        g_busy.shown = false;
+        g_busy.cancelled = false;
+        g_busy.stop = false;
+        g_busy.queued = false;
+        g_busy.watch = std::thread([] {
+            while (!g_busy.stop) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (!g_busy.stop && !g_busy.queued.exchange(true)) {
+                    Py_AddPendingCall(&pumpBusy, nullptr);
+                }
+            }
+        });
+    }
+    ~BusyScope()
+    {
+        if (--g_busy.depth > 0) {
+            return;
+        }
+        if (g_busy.watch.joinable()) {
+            g_busy.stop = true;
+            g_busy.watch.join();
+        }
+        if (g_busy.shown && g_ui.idle) {
+            g_ui.idle();
+        }
+        g_busy.shown = false;
+        g_busy.cancelled = false;
+    }
+    BusyScope(const BusyScope&) = delete;
+    BusyScope& operator=(const BusyScope&) = delete;
+};
+
 std::function<void(const QString&, bool)> g_output;
 bool g_initialised = false;
 
@@ -3995,7 +4080,15 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             // again silently: as they are.
             if (g_ui.ask && !(g_run && g_run->silent)) {
                 const QString about = description.is_none() ? QString() : QString::fromStdString(description.cast<std::string>());
-                if (!g_ui.ask(QString::fromStdString(title), about, asked)) {
+                // (a form handles its own events: the busy watch waits, its notice out of the way)
+                ++g_busy.paused;
+                if (g_busy.shown && g_ui.idle) {
+                    g_ui.idle();
+                }
+                const bool entered = g_ui.ask(QString::fromStdString(title), about, asked);
+                --g_busy.paused;
+                g_busy.since = std::chrono::steady_clock::now();  // (half a second more before it shows again)
+                if (!entered) {
                     return py::none();
                 }
                 for (const script::AskField& f : asked) {
@@ -4107,6 +4200,9 @@ def _run(source, filename, mode, g, l):
     try:
         exec(code, g, l)
         return 0
+    except KeyboardInterrupt:
+        print("Cancelled", file=sys.stderr)
+        return 130
     except SystemExit as e:
         if e.code is None:
             return 0
@@ -4191,10 +4287,12 @@ RunResult toResult(int code)
     return r;
 }
 
-// Runs fn with the document grouped into one undo step (if there is a document).
+// Runs fn with the document grouped into one undo step (if there is a document). `what`: what's
+// running, as the window says while it takes a while.
 template<typename F>
-RunResult inTransaction(bool transaction, F&& fn)
+RunResult inTransaction(bool transaction, F&& fn, const QString& what = QString())
 {
+    BusyScope busy(what.isEmpty() ? QStringLiteral("Script") : what);
     if (!g_initialised) {
         RunResult r;
         r.ok = false;
@@ -4218,6 +4316,9 @@ RunResult inTransaction(bool transaction, F&& fn)
         }
     }
     if (transaction && g_doc) {
+        if (g_busy.cancelled) {
+            g_doc->abandonTransaction();  // (Cancel: as if it never ran)
+        }
         g_doc->endTransaction();
     }
     return toResult(code);
@@ -4335,7 +4436,7 @@ RunResult runFile(const QString& path, const QStringList& argv)
             args.append(a.toStdString());
         }
         return g_objects->helpers.attr("run_file")(path.toStdString(), args).cast<int>();
-    });
+    }, QFileInfo(path).completeBaseName());
 }
 
 namespace
@@ -4485,14 +4586,14 @@ RunResult runPlugin(const QString& path, const PluginOptions& options)
         }
         g_doc->collapseHistory(historyFrom, line);
         return code;
-    });
+    }, plugins::read(path).name);
 }
 
 RunResult runSource(const QString& source, const QString& name)
 {
     return inTransaction(true, [&] {
         return g_objects->helpers.attr("run_source")(source.toStdString(), name.toStdString()).cast<int>();
-    });
+    }, name);
 }
 
 RunResult runConsole(const QString& source)

@@ -639,6 +639,9 @@ Everything the app does can be done from Python. See [scripting.md](scripting.md
   `m * 2`) is followed: change the parameter and the plugin runs again by itself, in the same undo
   step. (Constraints from your own geometry onto what it made are lost when it's replaced: let
   the plugin take where it goes as one of its values.)
+- A plugin, macro or console command taking more than half a second shows a notice saying what's
+  running, with **Cancel** (or Esc): it stops at once, and everything it did is undone. Until it's
+  done or cancelled, the rest of the window waits.
 - `setsquare-cli script.py` runs scripts without the window, for batch jobs.
 
 ---

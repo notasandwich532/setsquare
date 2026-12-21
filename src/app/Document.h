@@ -46,6 +46,9 @@ public:
     void beginTransaction();
     void endTransaction();
     bool inTransaction() const { return m_transactionDepth > 0; }
+    // Everything since the (outermost) transaction began is undone when it ends: as if it never
+    // happened (a script cancelled).
+    void abandonTransaction() { m_abandon = inTransaction(); }
 
     // While alive, nothing is emitted through recorded() (it still goes into the history); used
     // for calls made from Python, which is already code.
@@ -286,6 +289,9 @@ private:
     core::Sketch m_sketch;
     mutable core::SolveResult m_result;
     mutable bool m_resultStale = false;  // (see solveResult)
+    bool m_changedPending = false;       // (see notifyChanged)
+    bool m_abandon = false;              // (see abandonTransaction)
+    void notifyChanged();
 
     // Each history entry remembers its revision so undoing back to the saved state counts as
     // unmodified.

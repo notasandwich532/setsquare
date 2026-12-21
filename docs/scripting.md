@@ -60,6 +60,13 @@ s.make_plain(s.generated[0]) # its items kept as ordinary geometry
 A run is recorded in the history as one `doc.run_plugin(...)` call (its own commands left out), so
 replaying the history makes it again, still a generated feature.
 
+A script running longer than half a second shows a notice in the window with **Cancel** (and Esc).
+Cancelling raises `KeyboardInterrupt` in the script (between any two of its lines), and everything
+the run did is undone (a console command: what it did so far stays, each call its own undo step).
+Clean up with `try`/`finally` if a script holds anything outside the drawing; don't catch
+`KeyboardInterrupt` (it's raised again until the script stops). Making many things is quick: while
+a script runs, the panels are brought up to date once, at its end.
+
 ## The recorder
 
 With *Record UI actions* ticked, the console shows each action as Python while you work:
