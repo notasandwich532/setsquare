@@ -443,6 +443,14 @@ private:
                             g.start = at(g.start);
                             g.end = at(g.end);
                         }
+                        else if constexpr (std::is_same_v<T, Involute>) {
+                            g.center = at(g.center);
+                            g.base = at(g.base);
+                            g.end = at(g.end);
+                            if (g.isPiece()) {
+                                g.start = at(g.start);
+                            }
+                        }
                         else if constexpr (std::is_same_v<T, Spline>) {
                             for (Id& p : g.points) {
                                 p = at(p);

@@ -97,6 +97,22 @@ assert isclose(s.involutes[0].base_radius, 30 / (2 * math.pi))
 extra = s.radius(s.involutes[0])
 assert extra.driven
 
+# Copied and pasted: a new one, on points of its own (unwinding the same way, trimmed the same).
+doc.new()
+iv = s.involute((0, 0), (10, 0), 15, clockwise=True, start=12)
+s.angle(iv)
+data = s.extract([iv])
+made = s.paste(data, (50, 50))
+pasted = [x for x in s.involutes if x != iv]
+assert len(pasted) == 1, s.entities
+p = pasted[0]
+assert p.clockwise and p.start != p.base
+assert {p.center.id, p.base.id, p.end.id, p.start.id}.isdisjoint({iv.center.id, iv.base.id, iv.end.id, iv.start.id})
+assert isclose(p.base_radius, 10) and on_it(p, p.end) and on_it(p, p.start)
+assert isclose(p.center.x - iv.center.x, p.base.x - iv.base.x)  # (moved as one)
+assert sum(1 for k in s.constraints if k.type == "angle") == 2
+healthy("pasted")
+
 # Clockwise: the mirror image.
 doc.new()
 cw = s.involute((0, 0), (10, 0), 15, clockwise=True)
