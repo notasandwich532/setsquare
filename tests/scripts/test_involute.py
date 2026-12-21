@@ -66,6 +66,37 @@ s.tangent(l, iv)
 assert isclose(l.p1.y, 10 * math.pi, rel_tol=1e-6), l.p1.y
 healthy("tangent")
 
+# Spirals: how far it's unwound (degrees, any number of turns) and the spacing of its turns, as
+# dimensions. Setting either keeps the other: the end goes round the same curve; the circle
+# changes size, unwound as far.
+doc.new()
+iv = s.involute((0, 0), (10, 0), 40)
+unwound = s.angle(iv)
+assert isclose(unwound.value, math.degrees(math.sqrt(40 ** 2 / 100 - 1)), rel_tol=1e-9)
+unwound.value = 720
+assert isclose(iv.base_radius, 10) and isclose(math.hypot(iv.end.x, iv.end.y), 10 * math.sqrt(1 + (4 * math.pi) ** 2))
+assert on_it(iv, iv.end)
+spacing = s.distance(iv)
+assert isclose(spacing.value, 20 * math.pi)
+spacing.value = 30
+assert isclose(iv.base_radius, 30 / (2 * math.pi)) and isclose(unwound.value, 720)
+assert isclose(math.hypot(iv.end.x, iv.end.y), iv.base_radius * math.sqrt(1 + (4 * math.pi) ** 2))
+s.parameter("turns", 3)
+unwound.value = "turns * 360"
+assert isclose(math.hypot(iv.end.x, iv.end.y), iv.base_radius * math.sqrt(1 + (6 * math.pi) ** 2))
+s.parameter("turns", 1.5)
+assert isclose(math.hypot(iv.end.x, iv.end.y), iv.base_radius * math.sqrt(1 + (3 * math.pi) ** 2))
+assert s.solve().dof == 3, s.solve().dof  # (the centre 2, the turn of the circle 1)
+healthy("spiral")
+path = os.path.join(tempfile.mkdtemp(), "spiral.setsq")
+doc.save(path)
+doc.open(path)
+assert sorted(k.type for k in s.constraints) == ["angle", "distance"]
+assert isclose(s.involutes[0].base_radius, 30 / (2 * math.pi))
+# (a radius as well says the size twice: added driven)
+extra = s.radius(s.involutes[0])
+assert extra.driven
+
 # Clockwise: the mirror image.
 doc.new()
 cw = s.involute((0, 0), (10, 0), 15, clockwise=True)

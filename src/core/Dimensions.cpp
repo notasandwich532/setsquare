@@ -1,5 +1,7 @@
 #include "Dimensions.h"
 
+#include "Curves.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -157,6 +159,9 @@ double measure(const Sketch& s, ConstraintType type, const std::vector<Id>& refs
 {
     switch (type) {
         case ConstraintType::Distance: {
+            if (refs.size() == 1 && s.entity(refs[0]).kind() == EntityKind::Involute) {
+                return 2 * kPi * roundRadius(s, refs[0]);  // (the spacing of its turns)
+            }
             if (refs.size() == 2 && s.isRound(refs[0]) && s.isRound(refs[1])) {
                 return std::abs(roundRadius(s, refs[0]) - roundRadius(s, refs[1]));  // the gap between them
             }
@@ -179,6 +184,11 @@ double measure(const Sketch& s, ConstraintType type, const std::vector<Id>& refs
         case ConstraintType::Radius: return roundRadius(s, refs[0]);
         case ConstraintType::Diameter: return 2.0 * roundRadius(s, refs[0]);
         case ConstraintType::Angle: {
+            if (refs.size() == 1) {  // an involute: how far it's unwound to its end
+                const Involute& iv = s.involute(refs[0]);
+                return curve::Path::involuteRoll(roundRadius(s, refs[0]), norm(sub(pos(s, iv.end), pos(s, iv.center))))
+                    * 180.0 / kPi;
+            }
             double r1, r2;
             rayAngles(s, refs, flip, r1, r2);
             return std::abs(wrapPi(r2 - r1)) * 180.0 / kPi;
@@ -253,6 +263,19 @@ DimensionLayout layoutDimension(const Sketch& s, const Constraint& c)
                 }
                 L.dir = unit(sub(L.b, L.a), Vec2{-lineDir.y, lineDir.x});
             }
+            else if (c.refs.size() == 1 && s.entity(c.refs[0]).kind() == EntityKind::Involute) {
+                // The spacing of its turns: from its end back along the string (square to every turn)
+                // to the turn inside (or where it would be).
+                const Involute& iv = s.involute(c.refs[0]);
+                const Vec2 o = pos(s, iv.center), e = pos(s, iv.end);
+                const double rb = roundRadius(s, c.refs[0]);
+                const double u = curve::Path::involuteRoll(rb, norm(sub(e, o)));
+                const double phi = std::atan2(pos(s, iv.base).y - o.y, pos(s, iv.base).x - o.x) + (iv.clockwise ? -u : u);
+                const Vec2 touch = add(o, mul(Vec2{std::cos(phi), std::sin(phi)}, rb));  // (where the string leaves)
+                L.a = e;
+                L.b = add(e, mul(unit(sub(touch, e), unit(sub(o, e))), 2 * kPi * rb));
+                L.dir = unit(sub(L.b, L.a));
+            }
             else {
                 measuredPoints(s, c.refs, L.a, L.b);
                 if (c.type == ConstraintType::HorizontalDistance) {
@@ -297,6 +320,27 @@ DimensionLayout layoutDimension(const Sketch& s, const Constraint& c)
 
         case ConstraintType::Angle: {
             L.style = DimensionLayout::Style::Angle;
+            if (c.refs.size() == 1) {
+                // An involute: round its centre from where it leaves its circle, as far as it's
+                // unwound (where the string leaves the circle now).
+                const Involute& iv = s.involute(c.refs[0]);
+                L.center = pos(s, iv.center);
+                L.anchor = L.center;
+                const double rb = roundRadius(s, c.refs[0]);
+                const double u = curve::Path::involuteRoll(rb, norm(sub(pos(s, iv.end), L.center)));
+                L.startAngle = std::atan2(pos(s, iv.base).y - L.center.y, pos(s, iv.base).x - L.center.x);
+                L.sweep = iv.clockwise ? -u : u;
+                if (defaultLabel) {
+                    const double mid = L.startAngle + L.sweep / 2;
+                    L.label = add(L.center, {0.6 * rb * std::cos(mid), 0.6 * rb * std::sin(mid)});
+                }
+                else {
+                    L.label = add(L.anchor, offset);
+                }
+                L.radius = norm(sub(L.label, L.center));
+                L.valid = true;
+                break;
+            }
             Vec2 a1, b1, a2, b2;
             lineEnds(s, c.refs[0], a1, b1);
             lineEnds(s, c.refs[1], a2, b2);
@@ -330,6 +374,47 @@ DimensionLayout layoutDimension(const Sketch& s, const Constraint& c)
         default: break;
     }
     return L;
+}
+
+void placeForDimension(Sketch& s, Id id)
+{
+    if (!s.hasConstraint(id)) {
+        return;
+    }
+    const Constraint& c = s.constraint(id);
+    if (c.driven || c.refs.size() != 1 || !s.hasEntity(c.refs[0]) || s.entity(c.refs[0]).kind() != EntityKind::Involute) {
+        return;
+    }
+    const Involute iv = s.involute(c.refs[0]);
+    const Vec2 o = pos(s, iv.center), b = pos(s, iv.base);
+    double rb = norm(sub(b, o));
+    if (!(rb > 0.0)) {
+        return;
+    }
+    const double a0 = std::atan2(b.y - o.y, b.x - o.x);
+    double u = curve::Path::involuteRoll(rb, norm(sub(pos(s, iv.end), o)));
+    const double u0 = iv.isPiece() ? curve::Path::involuteRoll(rb, norm(sub(pos(s, iv.start), o))) : 0.0;
+    switch (c.type) {
+        case ConstraintType::Angle: u = c.value * kPi / 180.0; break;
+        case ConstraintType::Distance: rb = c.value / (2 * kPi); break;
+        case ConstraintType::Radius: rb = c.value; break;
+        case ConstraintType::Diameter: rb = c.value / 2; break;
+        default: return;
+    }
+    if (!(rb > 0.0) || !(u >= 0.0)) {
+        return;
+    }
+    const curve::Path p = curve::Path::involute(o, rb, a0, iv.clockwise, 0.0, 0.0);
+    auto put = [&](Id point, Vec2 q) {
+        if (!s.entity(point).fixed && !s.isReference(point)) {
+            s.point(point) = Point{q.x, q.y};
+        }
+    };
+    put(iv.base, add(o, mul(Vec2{std::cos(a0), std::sin(a0)}, rb)));
+    put(iv.end, p.at(u));
+    if (iv.isPiece()) {
+        put(iv.start, p.at(u0));
+    }
 }
 
 Vec2 labelOffsetFor(const Sketch& s, const Constraint& c, Vec2 label)

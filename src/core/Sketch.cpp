@@ -1465,9 +1465,10 @@ void Sketch::validate(ConstraintType type, const std::vector<Id>& refs, double v
             }
             break;
         case ConstraintType::Distance:
-            if (!(kinds({K::Point, K::Point}) || kinds({K::Point, K::Line}) || kinds({K::Line}))) {
+            if (!(kinds({K::Point, K::Point}) || kinds({K::Point, K::Line}) || kinds({K::Line}) || kinds({K::Involute}))) {
                 if (!roundPair()) {
-                    fail("expects (point, point), (point, line), (line) or two circles/arcs (the gap between their radii)");
+                    fail("expects (point, point), (point, line), (line), two circles/arcs (the gap between their radii) "
+                         "or (involute) (the spacing of its turns)");
                 }
             }
             if (!(value > 0.0)) {
@@ -1493,8 +1494,14 @@ void Sketch::validate(ConstraintType type, const std::vector<Id>& refs, double v
             }
             break;
         case ConstraintType::Angle:
+            if (kinds({K::Involute})) {  // how far it's unwound: any number of turns
+                if (!(value > 0.0) || !std::isfinite(value)) {
+                    fail("an involute's angle unwound must be positive");
+                }
+                break;
+            }
             if (!kinds({K::Line, K::Line})) {
-                fail("expects (line, line)");
+                fail("expects (line, line), or (involute) for how far it's unwound");
             }
             if (!(value >= 0.0 && value <= 180.0)) {
                 fail("value must be between 0 and 180 degrees");

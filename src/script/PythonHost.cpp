@@ -2390,15 +2390,19 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
 
         // dimensions: value=None keeps the current size
         .def("distance", dimensionFn(ConstraintType::Distance), py::arg("value") = py::none(),
-             py::arg("label") = py::none(), "(line), (point, point) or (point, line)")
+             py::arg("label") = py::none(),
+             "(line), (point, point) or (point, line); or (involute): the spacing of its turns (2 pi x its base radius)")
         .def("horizontal_distance", dimensionFn(ConstraintType::HorizontalDistance), py::arg("value") = py::none(), py::arg("label") = py::none())
         .def("vertical_distance", dimensionFn(ConstraintType::VerticalDistance), py::arg("value") = py::none(), py::arg("label") = py::none())
         .def("radius", dimensionFn(ConstraintType::Radius), py::arg("value") = py::none(),
              py::arg("label") = py::none())
         .def("diameter", dimensionFn(ConstraintType::Diameter), py::arg("value") = py::none(),
              py::arg("label") = py::none())
-        .def("angle", [](const SketchH&, py::handle l1, py::handle l2, py::object value, py::object label,
+        .def("angle", [](const SketchH&, py::handle l1, py::object l2, py::object value, py::object label,
                           py::object reverse) {
+            if (l2.is_none()) {  // an involute: how far it's unwound
+                return addConstraint(ConstraintType::Angle, {idOf(l1)}, std::move(value), std::move(label), 0);
+            }
             const Id a = idOf(l1), b = idOf(l2);
             std::uint8_t flip = 0;
             if (!reverse.is_none()) {
@@ -2414,10 +2418,11 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 flip = core::angleFlipAt(sketch(), a, b, {anchor.x + lx, anchor.y + ly});
             }
             return addConstraint(ConstraintType::Angle, {a, b}, std::move(value), std::move(label), flip);
-        }, py::arg("line1"), py::arg("line2"), py::arg("value") = py::none(), py::arg("label") = py::none(),
+        }, py::arg("line1"), py::arg("line2") = py::none(), py::arg("value") = py::none(), py::arg("label") = py::none(),
            py::arg("reverse") = py::none(),
            "Angle in degrees between rays along two lines. reverse=(r1, r2) flips either line's ray (p1->p2) "
-           "to choose which of the four angles is meant; otherwise it's the one the label sits in.")
+           "to choose which of the four angles is meant; otherwise it's the one the label sits in. Of one "
+           "involute: how far it's unwound to its end, in degrees (any number of turns: 720 is two).")
 
         // moving things
         .def("drag", [](const SketchH&, py::handle points, double dx, double dy) {

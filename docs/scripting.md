@@ -101,6 +101,8 @@ iv = s.involute(center, (20, 0), 26)     # a circle's involute: centre, where it
 iv = s.involute(center, base, 26, clockwise=True, start=21)  # unwound the other way, from 21 out
 iv.center, iv.base, iv.start, iv.end, iv.clockwise, iv.base_radius, iv.length
 s.radius(iv, value=18)                   # its base radius
+s.angle(iv, value=720)                    # how far it's unwound (degrees; 720: two turns)
+s.distance(iv, value=30)                 # the spacing of its turns (2 pi x its base radius)
 bottom, right, top, left = s.rectangle((0, 0), (30, 20))   # sides come H/V constrained
 s.delete(l, c)                           # and whatever depends on them
 ```

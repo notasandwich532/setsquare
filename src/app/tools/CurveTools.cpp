@@ -8,6 +8,7 @@
 #include <core/Curves.h>
 
 #include <cmath>
+#include <numbers>
 
 using core::Id;
 using core::kNoId;
@@ -61,8 +62,73 @@ QString InvoluteTool::hintFor(size_t step) const
     switch (step) {
         case 0: return QObject::tr("Involute: click the centre of its circle");
         case 1: return QObject::tr("Click where it leaves the circle (its radius)");
-        default: return QObject::tr("Click how far out it goes (round to either side: the way it unwinds)");
+        default: return QObject::tr("Wind it out round the centre (the way it unwinds; round again for more turns) and click");
     }
+}
+
+void InvoluteTool::tracked(const Snap& cursor)
+{
+    if (m_clicks.empty()) {
+        return;
+    }
+    const Vec2 c = m_clicks[0].pos;
+    const double angle = std::atan2(cursor.pos.y - c.y, cursor.pos.x - c.x);
+    if (m_clicks.size() == 1) {
+        // (choosing where it leaves the circle: measured from there)
+        m_sweep = 0.0;
+    }
+    else if (m_clicks.size() == 2) {
+        m_sweep += std::remainder(angle - m_lastAngle, 2 * std::numbers::pi);
+    }
+    m_lastAngle = angle;
+}
+
+double InvoluteTool::rollTo(Vec2 o, Vec2 b, Vec2 at, bool& clockwise) const
+{
+    using core::curve::Path;
+    const double r = std::hypot(b.x - o.x, b.y - o.y);
+    if (!(r > 0.0)) {
+        return 0.0;
+    }
+    const double a0 = std::atan2(b.y - o.y, b.x - o.x);
+    // The way round, and how far: its point in the mouse's direction on the turn the mouse has
+    // wound to (seen from the centre it's turned u - atan u, unwound u)...
+    clockwise = m_sweep < 0;
+    const double turned = std::abs(m_sweep);
+    auto unwoundFor = [](double turn) {  // (u - atan u = turn)
+        if (turn <= 0.0) {
+            return 0.0;
+        }
+        double u = turn < 1 ? std::cbrt(3 * turn) : turn + 1;
+        for (int i = 0; i < 60; ++i) {
+            const double f = u - std::atan(u) - turn, df = u * u / (1 + u * u);
+            if (df < 1e-12) {
+                break;
+            }
+            u = std::max(0.0, u - f / df);
+        }
+        return u;
+    };
+    // ... then its point nearest the mouse on that turn: within half a turn round the centre
+    // either side of it (a short gear flank's end goes as far out as the mouse is).
+    const Path p = Path::involute(o, r, a0, clockwise, 0.0, 0.0);
+    const double lo = unwoundFor(turned - std::numbers::pi), hi = unwoundFor(turned + std::numbers::pi);
+    auto gap = [&](double v) { const Vec2 q = p.at(v); return std::hypot(q.x - at.x, q.y - at.y); };
+    constexpr int kSteps = 400;
+    double best = lo, bestGap = gap(lo);
+    for (int i = 1; i <= kSteps; ++i) {
+        const double v = lo + (hi - lo) * i / kSteps;
+        if (const double g = gap(v); g < bestGap) {
+            best = v;
+            bestGap = g;
+        }
+    }
+    double a = std::max(lo, best - (hi - lo) / kSteps), z = std::min(hi, best + (hi - lo) / kSteps);
+    for (int i = 0; i < 60; ++i) {
+        const double m1 = a + (z - a) / 3, m2 = z - (z - a) / 3;
+        (gap(m1) < gap(m2) ? z : a) = gap(m1) < gap(m2) ? m2 : m1;
+    }
+    return (a + z) / 2;
 }
 
 void InvoluteTool::build(Editor& ed, const std::vector<Snap>& c)
@@ -71,27 +137,35 @@ void InvoluteTool::build(Editor& ed, const std::vector<Snap>& c)
     const Id base = resolveSnap(ed, c[1]);
     const core::Point& pc = ed.sketch().point(centre);
     const core::Point& pb = ed.sketch().point(base);
-    const Vec2 o{pc.x, pc.y};
-    const double r = std::hypot(pb.x - pc.x, pb.y - pc.y);
-    const double out = std::hypot(c[2].pos.x - pc.x, c[2].pos.y - pc.y);
+    const Vec2 o{pc.x, pc.y}, b{pb.x, pb.y};
+    const double r = std::hypot(b.x - o.x, b.y - o.y);
     if (!(r > 0.0)) {
         throw core::SketchError("involute: its circle has no size");
     }
-    if (out <= r * (1 + 1e-9)) {
-        throw core::SketchError("involute: it goes out from its circle");
+    bool clockwise = false;
+    const double u = rollTo(o, b, c[2].pos, clockwise);
+    if (u < 1e-6) {
+        throw core::SketchError("involute: wind it out from its circle");
     }
-    // The way it unwinds: the one whose point that far out is nearer the click.
-    const double u = core::curve::Path::involuteRoll(r, out), a0 = std::atan2(pb.y - pc.y, pb.x - pc.x);
-    Vec2 ends[2];
-    for (int cw = 0; cw < 2; ++cw) {
-        ends[cw] = core::curve::Path::involute(o, r, a0, cw == 1, 0.0, u).at(u);
-    }
-    auto gap = [&](Vec2 p) { return std::hypot(p.x - c[2].pos.x, p.y - c[2].pos.y); };
-    const bool clockwise = gap(ends[1]) < gap(ends[0]);
-    const Vec2 e = ends[clockwise ? 1 : 0];
+    const Vec2 e = core::curve::Path::involute(o, r, std::atan2(b.y - o.y, b.x - o.x), clockwise, 0.0, 0.0).at(u);
     ed.involute(centre, base, ed.point(e.x, e.y), clockwise);
 }
 
+void InvoluteTool::paintOverlay(QPainter& painter)
+{
+    StepTool::paintOverlay(painter);
+    if (m_clicks.size() == 2) {
+        // How far it's unwound: degrees, and turns.
+        bool clockwise = false;
+        const double u = rollTo(m_clicks[0].pos, m_clicks[1].pos, m_cursor.pos, clockwise);
+        const double degrees = u * 180.0 / std::numbers::pi;
+        QString text = QString::number(degrees, 'f', 1) + QChar(0x00B0);
+        if (degrees >= 360.0) {
+            text += QObject::tr(" (%1 turns)").arg(degrees / 360.0, 0, 'f', 2);
+        }
+        view().drawLabel(painter, m_cursor.pos, text);
+    }
+}
 // =============================================================================================
 // Spline
 // =============================================================================================

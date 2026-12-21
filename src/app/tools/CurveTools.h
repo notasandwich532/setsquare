@@ -22,13 +22,15 @@ protected:
     bool snaps(size_t step) const override { return step < 2; }
 };
 
-// Involute (of a circle: a gear tooth's flank): click the centre of its circle, then where it
-// leaves the circle (its radius and direction), then how far out it goes; it unwinds the way
-// that passes nearer that click. Its end is a point kept on it, to drag or dimension.
+// Involute (of a circle: a gear tooth's flank, or a spiral): click the centre of its circle, then
+// where it leaves the circle (its radius and direction), then wind it out: the way the mouse goes
+// round the centre is the way it unwinds, and each time round is another turn; it ends at its
+// point nearest the mouse on that turn. Its end is a point kept on it, to drag or dimension.
 class InvoluteTool : public StepTool
 {
 public:
     using StepTool::StepTool;
+    void paintOverlay(QPainter& painter) override;
 
 protected:
     int steps() const override { return 3; }
@@ -36,6 +38,14 @@ protected:
     QString label() const override { return QObject::tr("Involute"); }
     void build(Editor& ed, const std::vector<Snap>& clicks) override;
     bool snaps(size_t step) const override { return step < 2; }
+    void tracked(const Snap& cursor) override;
+
+private:
+    // How far it's unwound to end by `at` (radians; 0: not out from its circle), and which way.
+    double rollTo(core::Vec2 centre, core::Vec2 base, core::Vec2 at, bool& clockwise) const;
+
+    double m_sweep = 0.0;  // how far round the centre the mouse has gone from the base point (signed)
+    double m_lastAngle = 0.0;
 };
 
 // Spline: click its points (each can snap to geometry, as a line's ends do). Through them (fit)

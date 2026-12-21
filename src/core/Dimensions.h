@@ -12,8 +12,8 @@ namespace core
 {
 
 // Current value of a dimension as the geometry stands (same units as Constraint::value:
-// positive lengths, angles in degrees in [0, 180]; a ratio constraint's first-over-second). The
-// refs must be valid for the type.
+// positive lengths, angles in degrees in [0, 180] (an involute's angle unwound: any); a ratio
+// constraint's first-over-second). The refs must be valid for the type.
 double measure(const Sketch& sketch, ConstraintType type, const std::vector<Id>& refs, std::uint8_t flip = 0);
 
 // For an angle between two lines: the Constraint::flip that selects the angle (of the four
@@ -52,6 +52,13 @@ struct DimensionLayout
 };
 
 DimensionLayout layoutDimension(const Sketch& sketch, const Constraint& dimension);
+
+// Before solving with a new value for a dimension of an involute (its angle unwound, the
+// spacing of its turns, its base radius): moves its points to suit, along the same curve, so the
+// solve need not move anything else (left to itself it would as soon shrink the circle as unwind
+// further). Its base radius or spacing changed: it's unwound as far as before. Anything else: no
+// change.
+void placeForDimension(Sketch& sketch, Id dimension);
 
 // The label offset that puts a dimension's label at `label` (inverse of layoutDimension).
 Vec2 labelOffsetFor(const Sketch& sketch, const Constraint& dimension, Vec2 label);

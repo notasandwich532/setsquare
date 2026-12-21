@@ -111,6 +111,7 @@ core::Id Document::addConstraint(core::ConstraintType type, std::vector<core::Id
         }
         return core::kNoId;
     }
+    core::placeForDimension(working, id);
     const core::Sketch unsolved = working;
     if (!commitChecked(std::move(working), error)) {
         if (type == core::ConstraintType::Midpoint) {
@@ -839,7 +840,10 @@ bool solveInSteps(const core::Sketch& before, core::Sketch& working)
 bool Document::commitChecked(core::Sketch working, QString* error, const std::vector<core::Id>& hold,
                              const std::vector<core::Id>& edited, bool allowRedundant)
 {
-    // Writes back on success.
+    // Writes back on success. (An involute's dimension changed: its points put to suit first.)
+    for (core::Id id : edited) {
+        core::placeForDimension(working, id);
+    }
     core::SolveResult result = hold.empty() ? core::solve(working) : core::solveHolding(working, hold);
     if (result.failedLayers.contains(working.activeLayer()) && !result.unsettled && solveInSteps(m_sketch, working)) {
         result = hold.empty() ? core::solve(working) : core::solveHolding(working, hold);

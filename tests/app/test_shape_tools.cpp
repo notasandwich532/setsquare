@@ -5,6 +5,7 @@
 #include "SketchView.h"
 #include "Snapshot.h"
 
+#include <core/Dimensions.h>
 #include <core/Geometry.h>
 
 #include <catch2/catch_approx.hpp>
@@ -331,6 +332,38 @@ TEST_CASE("Involute tool: centre, where it leaves its circle, how far out; it un
         f.requireClean(5);
         CHECK(f.recorded.last().contains("s.involute("));
         CHECK(f.recorded.last().contains("clockwise=True") == below);
+    }
+}
+
+TEST_CASE("Involute tool: winding the mouse round the centre unwinds it that many turns", "[shapes][curves]")
+{
+    Fixture f;
+    f.view.setTool(ToolKind::Involute);
+    f.click(20, 20);
+    f.click(22, 20);
+    // A turn and a half, counter-clockwise, out at about where that is on it (r sqrt(1 + u^2)).
+    for (int deg = 0; deg <= 540; deg += 15) {
+        const double a = deg * std::numbers::pi / 180;
+        f.move(20 + 22 * std::cos(a), 20 + 22 * std::sin(a));
+    }
+    f.click(20 - 22, 20);
+    REQUIRE(f.count(EntityKind::Involute) == 1);
+    for (const auto& [id, e] : f.sketch().entities()) {
+        if (e.kind() == EntityKind::Involute) {
+            CHECK(!f.sketch().involute(id).clockwise);
+            const double unwound = core::measure(f.sketch(), ConstraintType::Angle, {id});
+            CHECK(unwound > 540.0);  // (seen from the centre a turn and a half round: unwound further)
+            CHECK(unwound < 720.0);
+            // Dimensioned: how far unwound, and the spacing of its turns.
+            QString error;
+            CHECK(f.doc.addConstraint(ConstraintType::Angle, {id}, 630.0, &error) != kNoId);
+            CHECK(f.doc.addConstraint(ConstraintType::Distance, {id}, 15.0, &error) != kNoId);
+            INFO(error.toStdString());
+            CHECK(core::measure(f.sketch(), ConstraintType::Angle, {id}) == Approx(630.0));
+            CHECK(core::measure(f.sketch(), ConstraintType::Distance, {id}) == Approx(15.0));
+            f.view.fitAll();
+            QCoreApplication::processEvents();
+        }
     }
 }
 

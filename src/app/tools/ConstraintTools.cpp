@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <set>
 
 using core::ConstraintType;
@@ -377,7 +378,9 @@ bool ConstraintTool::cancel()
 QString DimensionTool::hint() const
 {
     if (m_picks.empty()) {
-        return QObject::tr("Dimension: pick a line, circle, arc, ellipse (near the axis to measure), or two points/lines");
+        return QObject::tr("Dimension: pick a line, circle, arc, ellipse (near the axis to measure), involute (label "
+                           "inside its circle: base radius; by its end: turn spacing; elsewhere: angle unwound), or two "
+                           "points/lines");
     }
     bool incomplete = false;
     if (candidateFor(doc().sketch(), m_picks, m_mouse, &incomplete)) {
@@ -426,7 +429,20 @@ std::optional<DimensionTool::Candidate> DimensionTool::candidateFor(const Sketch
                 }
                 return Candidate{ConstraintType::Radius, {a}};
             }
-            case EntityKind::Involute: return Candidate{ConstraintType::Radius, {a}};  // (its base circle's)
+            case EntityKind::Involute: {
+                // By where the label goes: inside its circle, its base radius; by its end, the
+                // spacing of its turns; elsewhere, how far it's unwound.
+                const core::Involute& iv = s.involute(a);
+                const Vec2 c = pos(s, iv.center), b = pos(s, iv.base), e = pos(s, iv.end);
+                const double rb = std::hypot(b.x - c.x, b.y - c.y);
+                if (std::hypot(mouse.x - c.x, mouse.y - c.y) < rb) {
+                    return Candidate{ConstraintType::Radius, {a}};
+                }
+                if (std::hypot(mouse.x - e.x, mouse.y - e.y) < std::numbers::pi * rb) {
+                    return Candidate{ConstraintType::Distance, {a}};
+                }
+                return Candidate{ConstraintType::Angle, {a}};
+            }
             case EntityKind::Spline: return std::nullopt;
         }
     }

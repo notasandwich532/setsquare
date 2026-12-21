@@ -98,12 +98,16 @@ the other axis.
 |---|---|
 | <img src="../icons/spline.svg" width="24" alt=""> **Fit Point Spline** | A smooth curve through the points you click. |
 | <img src="../icons/spline_control.svg" width="24" alt=""> **Control Point Spline** | A smooth curve pulled towards the points you click. |
-| <img src="../icons/involute.svg" width="24" alt=""> **Involute** | The involute of a circle (a gear tooth's flank): click the circle's centre, where it leaves the circle, then how far out it goes. It unwinds towards that click. |
+| <img src="../icons/involute.svg" width="24" alt=""> **Involute** | The involute of a circle (a gear tooth's flank): click the circle's centre, then where it leaves the circle, then wind it out: it unwinds the way you move round the centre, a turn for each time round (the label shows how far), and ends at its point nearest the mouse. |
 
 Enter or double-click finishes a spline; click the first point to close it; Backspace takes the last point back.
 
-An involute is exact, not an approximation: its end is kept on it as you drag, its **base
-radius** can be dimensioned (a radius on it), and it trims, breaks, fillets, offsets, mirrors
+An involute is exact, not an approximation: its end is kept on it as you drag. The Dimension tool
+gives it three sizes, by where you put the label: inside its circle, its **base radius**; by its
+end, the **spacing of its turns** (2π × the base radius: its turns are parallel, that far apart);
+anywhere else, **how far it's unwound** (degrees, any number of turns: 720° is two). Setting the
+angle unwound winds it along the same curve; setting the spacing or radius keeps it unwound as far,
+so a spiral is two numbers (a parameter of turns, say). It trims, breaks, fillets, offsets, mirrors
 (unwinding the other way) and fills like the other curves. Trimmed where it meets a circle
 outside its own (a gear's root circle), it starts there. SVG and DXF have no involutes, so it's
 exported as Bézier curves or a spline that keeps within about a millionth of its base radius.

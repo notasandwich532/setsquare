@@ -237,12 +237,14 @@ enum class ConstraintType
                     // `value` times the second (value > 0; editable like a dimension's)
 
     // Dimensions (driving, carry a value)
-    Distance,            // (point, point), (point, line), or (line) for its length
+    Distance,            // (point, point), (point, line), (line) for its length, or (involute):
+                         // the spacing of its turns (2 pi times its base radius)
     HorizontalDistance,  // (point, point) or (line)
     VerticalDistance,    // (point, point) or (line)
     Radius,              // (circle|arc)
     Diameter,            // (circle|arc)
-    Angle,               // (line, line), degrees, measured from the first to the second
+    Angle,               // (line, line), degrees, measured from the first to the second; or
+                         // (involute): how far it's unwound to its end (any number of turns)
 
     // Features: generated geometry kept tied to its source by one constraint. They carry a
     // value (edited like a dimension) and further settings in Constraint::params. See

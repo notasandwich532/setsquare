@@ -1588,7 +1588,13 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
         }
 
         case ConstraintType::Distance:
-            if (r.size() == 1) {
+            if (r.size() == 1 && kind(0) == EntityKind::Involute) {
+                // The spacing of its turns: 2 pi times its base radius.
+                const Involute& iv = sketch.involute(r[0]);
+                sys.addConstraintP2PDistance(pt(iv.center), pt(iv.base),
+                                             slot(c.id, c.value, [](double v) { return v / (2 * kPi); }), tag);
+            }
+            else if (r.size() == 1) {
                 GCS::Line& l = ln(r[0]);
                 sys.addConstraintP2PDistance(l.p1, l.p2, slot(c.id, c.value, same), tag);
             }
@@ -1660,6 +1666,19 @@ void Solver::Impl::addConstraint(const Sketch& sketch, const Constraint& c)
             break;
 
         case ConstraintType::Angle: {
+            if (r.size() == 1) {
+                // An involute, unwound u (radians) to its end: that's r sqrt(1 + u^2) from its centre.
+                const Involute& iv = sketch.involute(r[0]);
+                const GCS::Point &pc = pt(iv.center), &pb = pt(iv.base), &pe = pt(iv.end);
+                double* u = slot(c.id, c.value, [](double v) { return v * kPi / 180.0; });
+                auto* eq = new ConstraintNumeric({pc.x, pc.y, pb.x, pb.y, pe.x, pe.y, u}, [](const std::vector<double>& v) {
+                    const double radius = std::hypot(v[2] - v[0], v[3] - v[1]);
+                    return std::hypot(v[4] - v[0], v[5] - v[1]) - radius * std::sqrt(1 + v[6] * v[6]);
+                });
+                eq->setTag(tag);
+                sys.addConstraint(eq);  // the system owns it
+                break;
+            }
             // The angle between the rays the dimension measures (each line's p1->p2 direction,
             // possibly reversed: Constraint::flip), keeping its current rotation sense.
             // PlaneGCS constrains the angle between the lines' own directions, so convert.
