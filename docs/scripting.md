@@ -504,12 +504,14 @@ s.clear_page(color="#ffffff")   # no page; color: a background round the drawing
 doc.history      # the commands that built the sketch, one per edit (saved in the .setsq; undo
                  # takes commands off); run them in a new sketch to rebuild it
 doc.to_json()
-app.fit()  app.selection = [l, c]  app.tool = "line"  app.message("hi")   # needs the UI
+app.fit()  app.tool = "line"  app.message("hi")   # needs the UI
+app.selection = [l, c]                   # (without a window: kept for the script)
 v = app.ask("Spur gear", "An involute gear",          # a form; None if cancelled
             module=1.0, teeth=20, metric=True, name="G1", profile=["standard", "stub"])
 #   each field's kind from its default: float a number box (sums and parameters worked out), int a
 #   whole number, bool a tick box, str text, list a choice (the first the default). Remembers what
-#   was entered last (this session). In setsquare-cli (no window) it returns the defaults.
+#   was entered last (this session), except in fields named by fresh=["x", "y"] (defaults worked
+#   out just now, say from the selection). In setsquare-cli (no window) it returns the defaults.
 ```
 
 `app.tool` accepts the tool names, which follow the API names:

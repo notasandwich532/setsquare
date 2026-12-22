@@ -53,6 +53,17 @@ TEST_CASE("app.ask: a form's fields from their defaults; what's entered comes ba
     CHECK(seen[0].value.toDouble() == 2.5);
     CHECK(seen[4].value.toString() == "stub");
 
+    // ...except the fields named fresh (defaults worked out just now: from the selection, say).
+    const script::RunResult f = script::runConsole(QStringLiteral(
+        "v = app.ask('Spur gear', 'An involute gear', module=7.5, teeth=20, metric=True, name='G1', "
+        "profile=['standard', 'stub'], fresh=['module'])\n"
+        "assert 'fresh' not in v, v"));
+    INFO(f.error.toStdString());
+    CHECK(f.ok);
+    REQUIRE(seen.size() == 5);  // (fresh isn't a field)
+    CHECK(seen[0].value.toDouble() == 7.5);
+    CHECK(seen[1].value.toInt() == 30);  // (the rest as last time)
+
     cancel = true;
     const script::RunResult c = script::runConsole(QStringLiteral(
         "assert app.ask('Spur gear', 'An involute gear', module=1.0) is None"));

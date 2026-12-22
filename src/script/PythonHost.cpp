@@ -4077,9 +4077,19 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             "Presentation view: the drawing as it will look (strokes at full strength, no constraints).")
         .def("message", [](const AppH&, const std::string& text) { ui().message(QString::fromStdString(text)); })
         .def("ask", [](const AppH&, const std::string& title, py::object description, py::kwargs fields) -> py::object {
-            // The fields, in the order given, each its kind from its default.
+            // The fields, in the order given, each its kind from its default. (fresh=[names]: those
+            // start from the defaults given, not what was entered last.)
+            std::set<QString> fresh;
+            if (fields.contains("fresh")) {
+                for (py::handle n : py::iterable(fields["fresh"])) {
+                    fresh.insert(QString::fromStdString(py::str(n).cast<std::string>()));
+                }
+            }
             std::vector<script::AskField> asked;
             for (const auto& [key, value] : fields) {
+                if (key.cast<std::string>() == "fresh") {
+                    continue;
+                }
                 script::AskField f;
                 f.name = QString::fromStdString(key.cast<std::string>());
                 QString label = f.name;
@@ -4121,6 +4131,9 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             static std::map<std::string, std::map<QString, QVariant>> remembered;
             auto& last = remembered[title];
             for (script::AskField& f : asked) {
+                if (fresh.contains(f.name)) {
+                    continue;
+                }
                 if (const auto it = last.find(f.name); it != last.end()
                     && (f.kind != script::AskField::Kind::Choice || f.choices.contains(it->second.toString()))) {
                     f.value = it->second;
@@ -4200,7 +4213,8 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "profile=[\"standard\", \"stub\"]). Each field's kind comes from its default: a float a number box "
            "(sums and parameters are worked out), an int a whole number, a bool a tick box, a str a line of text, a "
            "list a choice (its first the default). Returns a dict of what was entered (field: value), or None if it "
-           "was cancelled. A form remembers what was entered last (this session). Without a window (setsquare-cli) "
+           "was cancelled. A form remembers what was entered last (this session), except in the fields named by "
+           "fresh=[...] (defaults worked out just now, say from the selection). Without a window (setsquare-cli) "
            "it returns the defaults, so the script runs on as it would.");
     m.attr("app") = AppH{};
 
