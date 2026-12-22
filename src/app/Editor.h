@@ -114,6 +114,9 @@ public:
     // Each of their areas so (the areas found once for them all: much quicker for many).
     std::vector<core::Id> fill(const std::vector<core::Vec2>& places, const core::Color& color,
                                const core::Gradient& gradient = {}, const core::Hatch& hatch = {});
+    // Fills (not in the sketch: say just removed, their areas since changed) made again, each
+    // where its seed is, painted as it was. The new ones' ids, in order.
+    std::vector<core::Id> refill(const std::vector<core::Fill>& fills);
     // A fill's hatch (an inactive one: back to filled solid). Throws SketchError for a scale of 0
     // or less.
     void setFillHatch(core::Id fill, const core::Hatch& hatch);

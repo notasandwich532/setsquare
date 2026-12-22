@@ -1489,6 +1489,24 @@ std::vector<Id> Editor::fill(const std::vector<core::Vec2>& places, const core::
     return ids;
 }
 
+std::vector<Id> Editor::refill(const std::vector<core::Fill>& fills)
+{
+    const core::regions::Arrangement arrangement(m_sketch, m_sketch.activeLayer());
+    std::vector<std::pair<Id, core::regions::Region>> filled;
+    for (const auto& [fid, f] : m_sketch.fills()) {
+        if (f.layer == m_sketch.activeLayer()) {
+            if (auto there = core::regions::resolve(arrangement, f)) {
+                filled.emplace_back(fid, std::move(*there));
+            }
+        }
+    }
+    std::vector<Id> ids;
+    for (const core::Fill& f : fills) {
+        ids.push_back(fillArea(arrangement, filled, {f.seed.x, f.seed.y}, f.color, f.gradient, f.hatch));
+    }
+    return ids;
+}
+
 Id Editor::fillArea(const core::regions::Arrangement& arrangement, std::vector<std::pair<Id, core::regions::Region>>& filled,
                     core::Vec2 at, const core::Color& color, const core::Gradient& gradient, const core::Hatch& hatch)
 {

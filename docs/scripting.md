@@ -63,7 +63,13 @@ replaying the history makes it again, still a generated feature.
 Run again, what it makes stays where the last run's work had been moved (and turned) to since: the
 feature remembers where the plugin put two of its points (its first point, and the one farthest
 from that), and the new geometry is moved as those have been. Its position fields (x, y) still
-count, measured from where the work was first placed.
+count, measured from where the work was first placed. What it made before is removed before it
+runs (and put back if the run fails, is cancelled or makes nothing).
+
+A plugin can be placed by what's selected (`app.selection`, which a script run without a window
+can set too): the QR code plugin goes in a selected square, or between 2 selected corners. Run
+again, it should go where it was instead: `app.replacing` is then the id of the generated feature
+being replaced (else `None`).
 
 A script running longer than half a second shows a notice in the window with **Cancel** (and Esc).
 Cancelling raises `KeyboardInterrupt` in the script (between any two of its lines), and everything

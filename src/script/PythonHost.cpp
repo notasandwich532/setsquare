@@ -66,6 +66,7 @@ struct PluginRun
     bool silent = false;
     std::vector<AskField> asked;
     bool askedAny = false;
+    core::Id replacing = core::kNoId;  // (run again: the generated feature it's to replace)
 };
 PluginRun* g_run = nullptr;
 
@@ -881,6 +882,8 @@ struct AppH
 {};
 struct Transaction
 {};
+
+std::set<Id> g_headlessSelection;  // (app.selection without a window)
 
 UiHooks& ui()
 {
@@ -4030,9 +4033,20 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             }
             return out;
         }, py::arg("search") = "", "Installed font families whose names contain `search` (any case).")
+        .def_property_readonly("replacing", [](const AppH&) -> py::object {
+                if (g_run && g_run->replacing != kNoId) {
+                    return py::int_(g_run->replacing);
+                }
+                return py::none();
+            },
+            "In a plugin run again (edited, or a parameter it uses changed): the id of the generated feature "
+            "it's replacing (see s.generated); else None. (A plugin placed by the selection: run again, it "
+            "goes where it was, not by what's selected then.)")
         .def_property(
             "selection", [](const AppH&) {
-                const auto ids = ui().selection();
+                // (Headless: kept here, for scripts testing what uses it; only what's still there.)
+                std::set<Id> ids = g_ui.selection ? g_ui.selection() : g_headlessSelection;
+                std::erase_if(ids, [](Id id) { return !isItem(id); });
                 return wrapAll({ids.begin(), ids.end()});
             },
             [](const AppH&, py::handle items) {
@@ -4040,8 +4054,15 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 for (py::handle h : items) {
                     ids.insert(idOf(h));
                 }
-                ui().select(ids);
-            })
+                if (g_ui.select) {
+                    g_ui.select(ids);
+                }
+                else {
+                    g_headlessSelection = std::move(ids);
+                }
+            },
+            "What's selected in the window (a list of items); set it to select those. Running headless, it's "
+            "kept for the script (nothing shows it).")
         .def_property(
             "tool", [](const AppH&) { return ui().tool().toStdString(); },
             [](const AppH&, const std::string& name) {
@@ -4622,6 +4643,7 @@ RunResult runPlugin(const QString& path, const PluginOptions& options)
     else {
         replacing = kNoId;
     }
+    run.replacing = replacing;
     for (const core::GeneratedInput& v : options.values) {  // (given: over what it was run with)
         const auto it = std::ranges::find_if(run.preset, [&](const core::GeneratedInput& p) { return p.name == v.name; });
         if (it != run.preset.end()) {
@@ -4632,11 +4654,33 @@ RunResult runPlugin(const QString& path, const PluginOptions& options)
         }
     }
     return inTransaction(true, [&] {
-        const std::set<Id> had = allItems(g_doc->sketch());
         const qsizetype historyFrom = g_doc->history().size();
         // Run again: where what it made has been moved (and turned) to since, to put the new there.
         const std::optional<core::Affine> moved =
             replacing != kNoId ? placement(g_doc->sketch(), g_doc->sketch().generated().at(replacing)) : std::nullopt;
+        // ...and what it made before, out of the way first (the new made over it: areas to fill
+        // found among both, a fill matching one of the old ones). Back if the run doesn't go.
+        std::optional<core::Sketch> before;
+        if (replacing != kNoId) {
+            before = g_doc->sketch();
+            const std::vector<Id> old = g_doc->sketch().generated().at(replacing).items;
+            g_doc->edit(QStringLiteral("Plugin"), [&](Editor& ed) {
+                for (Id id : old) {
+                    const core::Sketch& s = ed.sketch();
+                    if (s.hasEntity(id) || s.hasConstraint(id) || s.hasText(id) || s.hasFill(id)
+                        || s.hasDrawnDimension(id) || s.hasImage(id)) {
+                        ed.remove(id);  // (curves take their points with them)
+                    }
+                }
+            });
+        }
+        auto putBack = [&] {
+            if (before) {
+                g_doc->modify(QStringLiteral("Plugin"), [&](core::Sketch& s) { s = *before; });
+                g_doc->collapseHistory(historyFrom, {});
+            }
+        };
+        const std::set<Id> had = allItems(g_doc->sketch());
         g_run = &run;
         int code = 1;
         try {
@@ -4644,6 +4688,7 @@ RunResult runPlugin(const QString& path, const PluginOptions& options)
         }
         catch (...) {
             g_run = nullptr;
+            putBack();
             throw;
         }
         g_run = nullptr;
@@ -4654,7 +4699,10 @@ RunResult runPlugin(const QString& path, const PluginOptions& options)
             }
         }
         if (code != 0 || made.empty()) {
-            if (code == 0) {
+            if (before) {
+                putBack();  // (as it was: the old work back, whatever this run made gone)
+            }
+            else if (code == 0) {
                 g_doc->collapseHistory(historyFrom, {});  // (cancelled: nothing to keep)
             }
             return code;  // (failed, cancelled or made nothing: what was there stays)
@@ -4673,27 +4721,40 @@ RunResult runPlugin(const QString& path, const PluginOptions& options)
         }
         g.anchors = anchorsOf(g_doc->sketch(), made);  // (where the plugin put them)
         if (moved) {
+            // Moved to where its work was. Its fills made again there (where the plugin put it,
+            // their areas were found among whatever else is there now), as they were painted.
             std::vector<Id> entities;
+            std::vector<core::Fill> fills;
             for (Id id : made) {
                 if (g_doc->sketch().hasEntity(id)) {
                     entities.push_back(id);
                 }
+                else if (g_doc->sketch().hasFill(id)) {
+                    core::Fill f = g_doc->sketch().fill(id);
+                    const core::Vec2 seed = moved->apply({f.seed.x, f.seed.y});
+                    f.seed = core::Point{seed.x, seed.y};
+                    fills.push_back(std::move(f));
+                }
             }
-            g_doc->modify(QStringLiteral("Plugin"), [&](core::Sketch& s) { core::xform::apply(s, entities, *moved); });
-        }
-        if (replacing != kNoId) {
-            // What it made before: gone (what still is: curves take their points with them).
-            const std::vector<Id> old = g_doc->sketch().generated().at(replacing).items;
+            std::erase_if(made, [](Id id) { return g_doc->sketch().hasFill(id); });
             g_doc->edit(QStringLiteral("Plugin"), [&](Editor& ed) {
-                for (Id id : old) {
-                    const core::Sketch& s = ed.sketch();
-                    const bool there = s.hasEntity(id) || s.hasConstraint(id) || s.hasText(id) || s.hasFill(id)
-                        || s.hasDrawnDimension(id) || s.hasImage(id);
-                    if (there && std::ranges::find(made, id) == made.end()) {
-                        ed.remove(id);
-                    }
+                for (const core::Fill& f : fills) {
+                    ed.remove(f.id);
                 }
             });
+            g_doc->modify(QStringLiteral("Plugin"), [&](core::Sketch& s) { core::xform::apply(s, entities, *moved); });
+            if (!fills.empty()) {
+                g_doc->edit(QStringLiteral("Plugin"), [&](Editor& ed) {
+                    for (Id id : ed.refill(fills)) {
+                        if (std::ranges::find(made, id) == made.end()) {
+                            made.push_back(id);
+                        }
+                    }
+                });
+            }
+            g.items = made;
+        }
+        if (replacing != kNoId) {
             g.id = replacing;
             g_doc->modify(QStringLiteral("Plugin"), [&](core::Sketch& s) { s.setGenerated(g); });
         }

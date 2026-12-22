@@ -100,4 +100,43 @@ doc.save(path)
 doc.open(path)
 doc.run_plugin(arm, values={"length": 2.0}, replacing=s.generated[0]["id"])
 assert ends() == [(0, 20), (0, 22)], ends()
+
+# A filled one, run again: its fill made anew (not lost to the old one, gone first), and moved
+# away then run again with something drawn where the plugin puts it: filled as it was, where it is.
+# The plugin can tell it's run again (app.replacing), and reads the selection (kept headless).
+doc.new()
+tile = os.path.join(folder, "tile.py")
+with open(tile, "w") as f:
+    f.write("# name: Tile\n"
+            "v = app.ask('Tile', size=10.0)\n"
+            "if v is not None:\n"
+            "    print('replacing' if app.replacing is not None else 'new', len(app.selection))\n"
+            "    k = v['size']\n"
+            "    sq = s.polyline([(0, 0), (k, 0), (k, k), (0, k)], closed=True)\n"
+            "    s.fill(at=(1, 1), color='#ff0000')\n"
+            "    s.group(sq)\n")
+app.selection = [s.point(100, 100)]
+doc.run_plugin(tile, values={"size": 10.0})
+assert [p.x for p in app.selection] == [100]
+def tile_fill():
+    fs = [x for x in s.generated[0]["items"] if type(x).__name__ == "Fill"]
+    assert len(fs) == 1 and len(s.fills) == 1, (fs, s.fills)
+    return fs[0]
+assert abs(tile_fill().area - 100) < 1e-6
+doc.run_plugin(tile, values={"size": 8.0}, replacing=s.generated[0]["id"])
+assert abs(tile_fill().area - 64) < 1e-6, tile_fill().area
+s.move([s.lines[0]], dx=40)
+s.line((4, -5), (4, 20))  # (across where the plugin draws it)
+doc.run_plugin(tile, values={"size": 6.0}, replacing=s.generated[0]["id"])
+assert abs(tile_fill().area - 36) < 1e-6, tile_fill().area
+assert 40 < tile_fill().at[0] < 46, tile_fill().at  # (where the tile is now)
+# A run that fails: what it replaced is back.
+with open(tile, "a") as f:
+    f.write("    if v['size'] > 50: raise ValueError('too big')\n")
+items = len(s.generated[0]["items"])
+try:
+    doc.run_plugin(tile, values={"size": 60.0}, replacing=s.generated[0]["id"])
+except Exception:
+    pass
+assert len(s.generated) == 1 and len(s.generated[0]["items"]) == items and abs(tile_fill().area - 36) < 1e-6
 print("ok")
