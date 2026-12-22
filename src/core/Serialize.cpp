@@ -674,8 +674,15 @@ json docOf(const Sketch& sketch, const std::vector<std::string>* history, int re
             }
             inputs.push_back(std::move(j));
         }
-        generated.push_back({{"id", id}, {"plugin", g.plugin}, {"name", g.name}, {"inputs", std::move(inputs)},
-                             {"items", items}});
+        json entry{{"id", id}, {"plugin", g.plugin}, {"name", g.name}, {"inputs", std::move(inputs)}, {"items", items}};
+        if (!g.anchors.empty()) {
+            json anchors = json::array();
+            for (const Generated::Anchor& a : g.anchors) {
+                anchors.push_back({{"point", a.point}, {"x", a.x}, {"y", a.y}});
+            }
+            entry["anchors"] = std::move(anchors);
+        }
+        generated.push_back(std::move(entry));
     }
     if (!generated.empty()) {
         doc["generated"] = std::move(generated);
@@ -983,6 +990,9 @@ Sketch sketchOf(const json& doc, std::vector<std::string>* history, int* recorde
                                     in.value("expression", std::string())});
             }
             g.items = j.value("items", std::vector<Id>{});
+            for (const json& a : j.value("anchors", json::array())) {
+                g.anchors.push_back({a.value("point", kNoId), a.value("x", 0.0), a.value("y", 0.0)});
+            }
             sketch.insertGenerated(g);
         }
         for (const json& j : doc.value("drawn_dimensions", json::array())) {

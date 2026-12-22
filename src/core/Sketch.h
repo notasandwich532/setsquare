@@ -574,6 +574,15 @@ struct Generated
     std::string name;    // as it calls itself (its header's name)
     std::vector<GeneratedInput> inputs;
     std::vector<Id> items;  // (any kind: geometry, constraints, texts, fills, annotations)
+    // Where it was made: up to two of its points, where the plugin put them. Run again, what it
+    // makes is moved (and turned) as these have been since, so it stays where it was put.
+    struct Anchor
+    {
+        Id point = kNoId;
+        double x = 0.0, y = 0.0;
+        bool operator==(const Anchor&) const = default;
+    };
+    std::vector<Anchor> anchors;
 };
 
 // ---------------------------------------------------------------------------------------------

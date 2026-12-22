@@ -69,4 +69,35 @@ s.make_plain(s.generated[0])
 assert s.generated == []
 s.parameter("size", 8)
 assert circles() == [2, 3, 4], circles()
+
+# Moved and turned, then run again: what it makes is where it had been put, turned as it was.
+doc.new()
+arm = os.path.join(folder, "arm.py")
+with open(arm, "w") as f:
+    f.write("# name: Arm\n"
+            "v = app.ask('Arm', length=10.0)\n"
+            "if v is not None:\n"
+            "    c = s.point(0, 0)\n"
+            "    l = s.line(c, (v['length'], 0))\n"
+            "    s.group([c, l])\n")
+doc.run_plugin(arm, values={"length": 10.0})
+line = s.lines[-1]
+s.move([line], dx=50, dy=20, angle=90, about=(0, 0))
+def ends():
+    assert len(s.lines) == 1, s.lines
+    l = s.lines[0]
+    return [(round(p.x, 6), round(p.y, 6)) for p in (l.p1, l.p2)]
+assert ends() == [(50, 20), (50, 30)], ends()
+doc.run_plugin(arm, values={"length": 4.0}, replacing=s.generated[0]["id"])
+assert ends() == [(50, 20), (50, 24)], ends()
+assert s.solve().dof == 3, s.solve().dof
+# Again, not moved since: it stays.
+doc.run_plugin(arm, values={"length": 6.0}, replacing=s.generated[0]["id"])
+assert ends() == [(50, 20), (50, 26)], ends()
+# Saved and opened: still knows where it was put.
+s.move([s.lines[-1]], dx=-50)
+doc.save(path)
+doc.open(path)
+doc.run_plugin(arm, values={"length": 2.0}, replacing=s.generated[0]["id"])
+assert ends() == [(0, 20), (0, 22)], ends()
 print("ok")

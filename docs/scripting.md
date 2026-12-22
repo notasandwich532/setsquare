@@ -60,6 +60,11 @@ s.make_plain(s.generated[0]) # its items kept as ordinary geometry
 A run is recorded in the history as one `doc.run_plugin(...)` call (its own commands left out), so
 replaying the history makes it again, still a generated feature.
 
+Run again, what it makes stays where the last run's work had been moved (and turned) to since: the
+feature remembers where the plugin put two of its points (its first point, and the one farthest
+from that), and the new geometry is moved as those have been. Its position fields (x, y) still
+count, measured from where the work was first placed.
+
 A script running longer than half a second shows a notice in the window with **Cancel** (and Esc).
 Cancelling raises `KeyboardInterrupt` in the script (between any two of its lines), and everything
 the run did is undone (a console command: what it did so far stays, each call its own undo step).

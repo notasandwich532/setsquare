@@ -4482,6 +4482,65 @@ std::string inputText(const AskField& f)
         default: return f.value.toString().toStdString();
     }
 }
+// Two points to know a plugin's work by: its first point, and the point of it farthest from that.
+std::vector<core::Generated::Anchor> anchorsOf(const core::Sketch& s, const std::vector<Id>& made)
+{
+    std::vector<core::Generated::Anchor> out;
+    for (Id id : made) {
+        if (!s.hasEntity(id) || s.isReference(id) || !std::holds_alternative<core::Point>(s.entity(id).geom)) {
+            continue;
+        }
+        const core::Point& p = s.point(id);
+        if (out.empty()) {
+            out.push_back({id, p.x, p.y});
+            continue;
+        }
+        const double d = std::hypot(p.x - out[0].x, p.y - out[0].y);
+        if (d > 1e-9 && (out.size() < 2 || d > std::hypot(out[1].x - out[0].x, out[1].y - out[0].y))) {
+            out.resize(1);
+            out.push_back({id, p.x, p.y});
+        }
+    }
+    return out;
+}
+
+// How a plugin's work has been moved and turned since it was made (none: nothing to go by, or
+// it hasn't been).
+std::optional<core::Affine> placement(const core::Sketch& s, const core::Generated& g)
+{
+    auto now = [&](const core::Generated::Anchor& a) -> std::optional<core::Vec2> {
+        if (a.point == kNoId || !s.hasEntity(a.point) || !std::holds_alternative<core::Point>(s.entity(a.point).geom)) {
+            return std::nullopt;
+        }
+        const core::Point& p = s.point(a.point);
+        return core::Vec2{p.x, p.y};
+    };
+    if (g.anchors.empty()) {
+        return std::nullopt;
+    }
+    const core::Generated::Anchor& a0 = g.anchors[0];
+    const std::optional<core::Vec2> n0 = now(a0);
+    if (!n0) {
+        return std::nullopt;
+    }
+    double turn = 0.0;  // (radians)
+    if (g.anchors.size() > 1) {
+        const core::Generated::Anchor& a1 = g.anchors[1];
+        if (const std::optional<core::Vec2> n1 = now(a1)) {
+            const double was = std::atan2(a1.y - a0.y, a1.x - a0.x);
+            const double is = std::atan2(n1->y - n0->y, n1->x - n0->x);
+            if (std::hypot(n1->x - n0->x, n1->y - n0->y) > 1e-9) {
+                turn = std::remainder(is - was, 2 * std::numbers::pi);
+            }
+        }
+    }
+    const double dx = n0->x - a0.x, dy = n0->y - a0.y;
+    const double size = std::max({1.0, std::abs(a0.x), std::abs(a0.y)});
+    if (std::abs(turn) < 1e-12 && std::hypot(dx, dy) < 1e-12 * size) {
+        return std::nullopt;
+    }
+    return core::Affine::rotation({a0.x, a0.y}, turn * 180.0 / std::numbers::pi).then(core::Affine::translation(dx, dy));
+}
 }  // namespace
 
 RunResult runPlugin(const QString& path, const PluginOptions& options)
@@ -4511,6 +4570,9 @@ RunResult runPlugin(const QString& path, const PluginOptions& options)
     return inTransaction(true, [&] {
         const std::set<Id> had = allItems(g_doc->sketch());
         const qsizetype historyFrom = g_doc->history().size();
+        // Run again: where what it made has been moved (and turned) to since, to put the new there.
+        const std::optional<core::Affine> moved =
+            replacing != kNoId ? placement(g_doc->sketch(), g_doc->sketch().generated().at(replacing)) : std::nullopt;
         g_run = &run;
         int code = 1;
         try {
@@ -4544,6 +4606,16 @@ RunResult runPlugin(const QString& path, const PluginOptions& options)
         }
         else {
             g.inputs = run.preset;
+        }
+        g.anchors = anchorsOf(g_doc->sketch(), made);  // (where the plugin put them)
+        if (moved) {
+            std::vector<Id> entities;
+            for (Id id : made) {
+                if (g_doc->sketch().hasEntity(id)) {
+                    entities.push_back(id);
+                }
+            }
+            g_doc->modify(QStringLiteral("Plugin"), [&](core::Sketch& s) { core::xform::apply(s, entities, *moved); });
         }
         if (replacing != kNoId) {
             // What it made before: gone (what still is: curves take their points with them).
