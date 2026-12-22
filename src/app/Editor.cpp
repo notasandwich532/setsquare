@@ -1460,13 +1460,38 @@ QString Editor::hatchCall(const core::Hatch& h)
 
 Id Editor::fill(core::Vec2 at, const core::Color& givenColor, const core::Gradient& givenGradient, const core::Hatch& hatch)
 {
+    return fill(std::vector<core::Vec2>{at}, givenColor, givenGradient, hatch).front();
+}
+
+std::vector<Id> Editor::fill(const std::vector<core::Vec2>& places, const core::Color& givenColor,
+                             const core::Gradient& givenGradient, const core::Hatch& hatch)
+{
     if (hatch.active() && !(hatch.scale > 0)) {
         throw core::SketchError("a hatch's scale must be more than 0");
     }
     core::Color color = givenColor;
     core::Gradient gradient = hatch.active() ? core::Gradient{} : givenGradient;
     settleGradient(gradient, color, m_sketch.activeLayer());
+    // (Fills aren't geometry: the areas are the same for them all.)
     const core::regions::Arrangement arrangement(m_sketch, m_sketch.activeLayer());
+    std::vector<std::pair<Id, core::regions::Region>> filled;  // this layer's fills, and their areas
+    for (const auto& [fid, f] : m_sketch.fills()) {
+        if (f.layer == m_sketch.activeLayer()) {
+            if (auto there = core::regions::resolve(arrangement, f)) {
+                filled.emplace_back(fid, std::move(*there));
+            }
+        }
+    }
+    std::vector<Id> ids;
+    for (const core::Vec2 at : places) {
+        ids.push_back(fillArea(arrangement, filled, at, color, gradient, hatch));
+    }
+    return ids;
+}
+
+Id Editor::fillArea(const core::regions::Arrangement& arrangement, std::vector<std::pair<Id, core::regions::Region>>& filled,
+                    core::Vec2 at, const core::Color& color, const core::Gradient& gradient, const core::Hatch& hatch)
+{
     const auto region = arrangement.regionAt(at);
     if (!region) {
         const std::vector<core::Vec2> ends = arrangement.looseEnds();
@@ -1498,14 +1523,10 @@ Id Editor::fill(core::Vec2 at, const core::Color& givenColor, const core::Gradie
     }
     // The same area already filled: recolour that fill rather than stacking another.
     Id id = core::kNoId;
-    for (const auto& [fid, f] : m_sketch.fills()) {
-        if (f.layer != m_sketch.activeLayer()) {
-            continue;
-        }
-        const auto there = core::regions::resolve(arrangement, f);
+    for (const auto& [fid, there] : filled) {
         // (Outlines, not just curves and area: two equal circles overlapping make two crescents
         // with the same curves and the same area.)
-        if (there && there->boundary == region->boundary && std::ranges::equal(there->outer, region->outer, [](core::Vec2 a, core::Vec2 b) { return a.x == b.x && a.y == b.y; })) {
+        if (there.boundary == region->boundary && std::ranges::equal(there.outer, region->outer, [](core::Vec2 a, core::Vec2 b) { return a.x == b.x && a.y == b.y; })) {
             id = fid;
         }
     }
@@ -1524,6 +1545,7 @@ Id Editor::fill(core::Vec2 at, const core::Color& givenColor, const core::Gradie
         f.seed = core::Point{at.x, at.y};
         f.boundary = region->boundary;
         id = m_sketch.addFill(f);
+        filled.emplace_back(id, *region);  // (another place in the same area: recolours this)
     }
     log(QStringLiteral("%1 = s.fill(at=%2, color=%3%4)")
             .arg(name(m_sketch, id), pair(at),

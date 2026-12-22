@@ -72,6 +72,19 @@ Clean up with `try`/`finally` if a script holds anything outside the drawing; do
 `KeyboardInterrupt` (it's raised again until the script stops). Making many things is quick: while
 a script runs, the panels are brought up to date once, at its end.
 
+For thousands of items (a plugin drawing a QR code), check them together in a **batch**: each
+constraint is otherwise checked as it's added for over-constraining the drawing, which takes
+longer the bigger the drawing is.
+
+```python
+with s.batch():          # an edit leaving everything solved isn't checked then: all at the end
+    lines = s.polyline(corners, closed=True)     # lines end to end, made in one go
+    s.fill(at=[(1, 1), (5, 5), (9, 1)])          # several areas filled in one go
+    ...
+# Over-constraining or conflicting: everything in the block undone, ValueError. An error raised in
+# it undoes it too. Fills already there catch up with what it changed at its end.
+```
+
 ## The recorder
 
 With *Record UI actions* ticked, the console shows each action as Python while you work:
@@ -100,6 +113,7 @@ Wherever a point is expected, you can pass a `Point` or an `(x, y)` pair (which 
 ```python
 p = s.point(10, 5)
 l = s.line(s.origin, (40, 0))            # returns a Line
+ls = s.polyline([(0, 0), (10, 0), (10, 5)], closed=False)   # lines end to end (closed: back to the first)
 c = s.circle((20, 20), 5)
 a = s.arc(center, start, end)            # counter-clockwise from start to end
 e = s.ellipse(center, (40, 0), 10)       # centre, one axis end, the other axis end (or its length)
@@ -334,6 +348,7 @@ from the geometry each time, so a fill follows its outline, and one whose outlin
 ```python
 f = s.fill(at=(5, 5), color="#ffc90e")   # ValueError if (5, 5) isn't enclosed (says where the
                                          # nearest loose end is, and its gap to the next; s.loose_ends())
+fs = s.fill(at=[(5, 5), (25, 5)])        # a list of places: each area, in one go (a list of fills)
 import setsquare
 g = setsquare.linear(["#ff0000", "#0000ff"], p, q)       # from point p to point q (or (x, y) pairs:
 s.fill((5, 5), g)                                        # fixed construction points made there)

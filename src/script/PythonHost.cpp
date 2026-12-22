@@ -217,6 +217,10 @@ struct EllipseArcH : Item
 struct InvoluteH : Item
 {
 };
+struct BatchH  // (s.batch())
+{
+    bool open = false;
+};
 struct SplineH : Item
 {};
 struct ConstraintH : Item
@@ -2088,7 +2092,35 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         };
     };
 
+    py::class_<BatchH>(m, "Batch", "See Sketch.batch().")
+        .def("__enter__", [](BatchH& b) {
+            doc().beginBatch();
+            b.open = true;
+            return b;
+        })
+        .def("__exit__", [](BatchH& b, py::handle type, py::handle, py::handle) {
+            if (!b.open) {
+                return false;
+            }
+            b.open = false;
+            if (!type.is_none()) {
+                doc().endBatch(false);  // (an error in it: all of it undone; the error goes on up)
+                return false;
+            }
+            const std::optional<QString> problem = doc().endBatch(true);
+            if (problem) {
+                throw py::value_error(problem->toStdString() + " (the batch was undone)");
+            }
+            return false;
+        });
+
     py::class_<SketchH>(m, "Sketch")
+        .def("batch", [](const SketchH&) { return BatchH{}; },
+             "with s.batch(): ... - edits checked together, quicker for many: in the block, an edit that leaves "
+             "everything solved (geometry made where it belongs, constraints it already meets) isn't checked "
+             "then for over-constraining or conflicts; they're all checked at the block's end. If they would, "
+             "everything the block did is undone and ValueError raised. An error in the block undoes it too (and "
+             "goes on up). One undo step. Fills already there catch up with what the block changed at its end.")
         .def_property_readonly("origin", [](const SketchH&) { return wrap(sketch().origin()); })
         .def_property_readonly("x_axis", [](const SketchH&) { return wrap(sketch().xAxis()); },
                                "The fixed X axis (a line), for constraints and dimensions.")
@@ -2157,6 +2189,28 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 return ed.line(pa, pointArg(ed, b));
             }));
         }, py::arg("start"), py::arg("end"), "Line between two points or (x, y) pairs.")
+        .def("polyline", [](const SketchH&, py::iterable points, bool closed) {
+            return editCurves("Polyline", [&](Editor& ed) {
+                std::vector<Id> corners;
+                for (py::handle p : points) {
+                    corners.push_back(pointArg(ed, p));
+                }
+                if (corners.size() < (closed ? 3u : 2u)) {
+                    throw py::value_error(closed ? "a closed polyline needs three points or more"
+                                                 : "a polyline needs two points or more");
+                }
+                std::vector<Id> lines;
+                for (size_t i = 0; i + 1 < corners.size(); ++i) {
+                    lines.push_back(ed.line(corners[i], corners[i + 1]));
+                }
+                if (closed) {
+                    lines.push_back(ed.line(corners.back(), corners.front()));
+                }
+                return lines;
+            });
+        }, py::arg("points"), py::arg("closed") = false,
+           "Lines one after another through points or (x, y) pairs, each ending where the next starts (closed: "
+           "the last back to the first), made in one go (quicker than line by line). Returns the lines.")
         .def("circle", [](const SketchH&, py::handle center, double radius) {
             return wrap(editReturningId("Circle", [&](Editor& ed) { return ed.circle(pointArg(ed, center), radius); }));
         }, py::arg("center"), py::arg("radius"))
@@ -2662,13 +2716,23 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "Give curves a stroke: color as '#rrggbb' (or '#rrggbbaa', or an (r, g, b[, a]) tuple), width in mm "
            "(0 = hairline; \"none\": no line, e.g. for a fill without an outline; color may be a setsquare.linear / "
            "setsquare.radial gradient), dash 'solid', 'dashed', 'dotted', 'dash_dot' or 'dash_dot_dot'.")
-        .def("fill", [](const SketchH&, py::handle at, py::handle color, py::object hatch) {
-            const core::Vec2 where = vecArg(at);
+        .def("fill", [](const SketchH&, py::handle at, py::handle color, py::object hatch) -> py::object {
             const PaintArg p = paintArg(color);
             const core::Hatch h = hatch.is_none() ? core::Hatch{} : hatch.cast<core::Hatch>();
+            // A list of places (not a list of two numbers): each area filled, in one go.
+            if (py::isinstance<py::list>(at) && py::len(at) > 0
+                && !py::isinstance<py::float_>(at[py::int_(0)]) && !py::isinstance<py::int_>(at[py::int_(0)])) {
+                std::vector<core::Vec2> places;
+                for (py::handle h0 : at) {
+                    places.push_back(vecArg(h0));
+                }
+                return editCurves("Fill", [&](Editor& ed) { return ed.fill(places, p.color, p.gradient, h); });
+            }
+            const core::Vec2 where = vecArg(at);
             return wrap(editReturningId("Fill", [&](Editor& ed) { return ed.fill(where, p.color, p.gradient, h); }));
         }, py::arg("at"), py::arg("color") = "#c3c3c3", py::arg("hatch") = py::none(),
-           "Fill the closed area around `at` (as a paint bucket would; a fill already there is recoloured). color: a "
+           "Fill the closed area around `at` (as a paint bucket would; a fill already there is recoloured); `at` a "
+           "list of places: each of their areas, in one go (quicker for many; returns the list of fills). color: a "
            "colour, or a gradient (setsquare.linear / setsquare.radial). hatch: a setsquare.hatch, to draw the area with "
            "its lines in the colour instead. "
            "Raises ValueError if `at` isn't enclosed: see loose_ends().")

@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 // Owns the sketch being edited. Every change goes through modify() (or a drag session), which
@@ -49,6 +50,16 @@ public:
     // Everything since the (outermost) transaction began is undone when it ends: as if it never
     // happened (a script cancelled).
     void abandonTransaction() { m_abandon = inTransaction(); }
+
+    // A batch of edits (in a transaction: a script's `with s.batch():`) checked together: an edit
+    // in it that leaves everything solved isn't checked then for over-constraining or conflicts
+    // (that check is most of an edit's time, and grows with the drawing). endBatch() checks them
+    // all at once: if they would, everything since beginBatch() is undone, and it says why.
+    // Nests (the outermost checks). endBatch(false): it went wrong (an error in it), all of it
+    // undone unchecked.
+    void beginBatch();
+    std::optional<QString> endBatch(bool ok = true);  // (the problem, if it was undone)
+    bool inBatch() const { return m_batchDepth > 0; }
 
     // While alive, nothing is emitted through recorded() (it still goes into the history); used
     // for calls made from Python, which is already code.
@@ -330,6 +341,16 @@ private:
     std::vector<core::Id> m_dragDropped;
     std::vector<std::pair<core::Id, double>> m_dragTexts;  // texts on dragged points, and their angles then
     core::Id m_labelDimension = core::kNoId;
+
+    // Whether solving `now` would change nothing. In a batch, when the last edit left the sketch as
+    // solving leaves it (m_batchSolved), only what this one added is looked at (see
+    // core::solvedAfterAdding): quick, however big the drawing.
+    bool stillSolved(const core::Sketch* before, core::Sketch& now);
+    bool m_batchSolved = false;
+    int m_batchDepth = 0;
+    core::Sketch m_beforeBatch;
+    QStringList m_historyBeforeBatch;
+    std::vector<core::Id> m_redundantBeforeBatch, m_conflictingBeforeBatch;
 
     int m_transactionDepth = 0;
     core::Sketch m_beforeTransaction;

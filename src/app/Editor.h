@@ -6,6 +6,7 @@
 #include <core/Features.h>
 #include <core/Merge.h>
 #include <core/Modify.h>
+#include <core/Regions.h>
 #include <core/Sketch.h>
 #include <core/Transform.h>
 
@@ -110,6 +111,9 @@ public:
     // drawn with the hatch's lines in the colour instead (a fill is one or the other).
     core::Id fill(core::Vec2 at, const core::Color& color, const core::Gradient& gradient = {},
                   const core::Hatch& hatch = {});
+    // Each of their areas so (the areas found once for them all: much quicker for many).
+    std::vector<core::Id> fill(const std::vector<core::Vec2>& places, const core::Color& color,
+                               const core::Gradient& gradient = {}, const core::Hatch& hatch = {});
     // A fill's hatch (an inactive one: back to filled solid). Throws SketchError for a scale of 0
     // or less.
     void setFillHatch(core::Id fill, const core::Hatch& hatch);
@@ -201,6 +205,11 @@ public:
     static QString moveArgs(double dx, double dy, double angle, core::Vec2 about);
 
 private:
+    // One place's area filled, in `arrangement` (`filled`: the fills there, with their areas).
+    core::Id fillArea(const core::regions::Arrangement& arrangement,
+                      std::vector<std::pair<core::Id, core::regions::Region>>& filled, core::Vec2 at,
+                      const core::Color& color, const core::Gradient& gradient, const core::Hatch& hatch);
+
     void log(const QString& line)
     {
         if (m_log) {

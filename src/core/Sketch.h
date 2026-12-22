@@ -31,18 +31,21 @@ struct Point
 {
     double x = 0.0;
     double y = 0.0;
+    bool operator==(const Point&) const = default;
 };
 
 struct Line
 {
     Id p1 = kNoId;
     Id p2 = kNoId;
+    bool operator==(const Line&) const = default;
 };
 
 struct Circle
 {
     Id center = kNoId;
     double radius = 1.0;
+    bool operator==(const Circle&) const = default;
 };
 
 // Counter-clockwise from start to end. Radius and angles are derived from the three points;
@@ -52,6 +55,7 @@ struct Arc
     Id center = kNoId;
     Id start = kNoId;
     Id end = kNoId;
+    bool operator==(const Arc&) const = default;
 };
 
 // An ellipse: its centre, the end of one semi-axis (`major`, which sets its direction) and the
@@ -62,6 +66,7 @@ struct Ellipse
     Id center = kNoId;
     Id major = kNoId;
     Id minor = kNoId;
+    bool operator==(const Ellipse&) const = default;
 };
 
 // Part of an ellipse, counter-clockwise from start to end (both kept on it by the solver).
@@ -72,6 +77,7 @@ struct EllipseArc
     Id minor = kNoId;
     Id start = kNoId;
     Id end = kNoId;
+    bool operator==(const EllipseArc&) const = default;
 };
 
 // The involute of a circle (a gear tooth's flank): the path of the end of a string unwound from
@@ -88,6 +94,7 @@ struct Involute
     Id start = kNoId;
     Id first() const { return start != kNoId ? start : base; }  // where it starts
     bool isPiece() const { return start != kNoId; }
+    bool operator==(const Involute&) const = default;
 };
 
 enum class SplineKind
@@ -110,6 +117,7 @@ struct Spline
     Id end = kNoId;
 
     bool isPiece() const { return start != kNoId && end != kNoId; }
+    bool operator==(const Spline&) const = default;
 };
 
 enum class EntityKind
@@ -206,6 +214,7 @@ struct Entity
     Id projectedFrom = kNoId;
 
     EntityKind kind() const { return static_cast<EntityKind>(geom.index()); }
+    bool operator==(const Entity&) const = default;
 };
 
 const char* toString(EntityKind kind);
@@ -300,6 +309,7 @@ struct Constraint
     std::map<std::string, std::string> settings;
 
     Id sublayer = kNoId;  // the sublayer it was made in (its symbol shows while that's active)
+    bool operator==(const Constraint&) const = default;
 };
 
 // A named value of the drawing ("width" = "120"), for dimensions' expressions to use. Its

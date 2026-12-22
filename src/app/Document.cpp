@@ -844,6 +844,19 @@ bool Document::commitChecked(core::Sketch working, QString* error, const std::ve
     for (core::Id id : edited) {
         core::placeForDimension(working, id);
     }
+    if (inBatch() && hold.empty() && stillSolved(&m_sketch, working)) {
+        // In a batch, and nothing moves: checked with the rest of the batch, at its end.
+        textshapes::refreshPathTexts(working);
+        if (textshapes::fitBoxes(working)) {
+            core::solve(working);
+            textshapes::refreshPathTexts(working);
+        }
+        commit(std::move(working));  // (its fills catch up at the batch's end)
+        m_resultStale = true;
+        m_batchSolved = true;
+        notifyChanged();
+        return true;
+    }
     core::SolveResult result = hold.empty() ? core::solve(working) : core::solveHolding(working, hold);
     if (result.failedLayers.contains(working.activeLayer()) && !result.unsettled && solveInSteps(m_sketch, working)) {
         result = hold.empty() ? core::solve(working) : core::solveHolding(working, hold);
@@ -910,6 +923,7 @@ bool Document::commitChecked(core::Sketch working, QString* error, const std::ve
     core::regions::carryFills(working, m_sketch);  // (a filled shape moved: its fill with it)
     core::regions::refreshFills(working);
     commit(std::move(working));
+    m_batchSolved = true;  // (solved: see stillSolved)
     m_result = std::move(result);
     m_resultStale = false;
     notifyChanged();
@@ -1279,6 +1293,105 @@ void Document::endTransaction()
     }
 }
 
+bool Document::stillSolved(const core::Sketch* before, core::Sketch& now)
+{
+    // In a batch, with what it was as solving leaves it: from what the edit added, if it can be
+    // told that way (quick, however big the drawing).
+    if (inBatch() && m_batchSolved && before) {
+        if (const std::optional<bool> solved = core::solvedAfterAdding(*before, now)) {
+            return *solved;
+        }
+    }
+    return core::alreadySolved(now);
+}
+
+void Document::beginBatch()
+{
+    if (m_batchDepth++ > 0) {
+        return;
+    }
+    m_batchSolved = false;  // (found out by its first edit)
+    beginTransaction();  // (one undo step; and edits in it are taken the quick way)
+    m_beforeBatch = m_sketch;
+    m_historyBeforeBatch = m_history;
+    const core::Id layer = m_sketch.activeLayer();
+    m_redundantBeforeBatch.clear();
+    m_conflictingBeforeBatch.clear();
+    for (core::Id id : solveResult().redundant) {
+        if (m_sketch.layerOf(id) == layer) {
+            m_redundantBeforeBatch.push_back(id);
+        }
+    }
+    for (core::Id id : solveResult().conflicting) {
+        if (m_sketch.layerOf(id) == layer) {
+            m_conflictingBeforeBatch.push_back(id);
+        }
+    }
+}
+
+std::optional<QString> Document::endBatch(bool ok)
+{
+    if (m_batchDepth == 0 || --m_batchDepth > 0) {
+        return std::nullopt;
+    }
+    std::optional<QString> problem;
+    if (!ok) {
+        problem = tr("It went wrong");
+        m_sketch = std::move(m_beforeBatch);
+        m_history = std::move(m_historyBeforeBatch);
+        m_resultStale = true;
+        notifyChanged();
+    }
+    else {
+        const core::Id layer = m_sketch.activeLayer();
+        auto added = [&](const std::vector<core::Id>& now, const std::vector<core::Id>& before) {
+            std::vector<core::Id> out;
+            for (core::Id id : now) {
+                if (m_sketch.layerOf(id) == layer && std::ranges::find(before, id) == before.end()) {
+                    out.push_back(id);
+                }
+            }
+            return out;
+        };
+        const core::SolveResult& result = solveResult();
+        std::vector<core::Id> blamed = added(result.conflicting, m_conflictingBeforeBatch);
+        QString what = tr("That would conflict with existing constraints");
+        if (blamed.empty()) {
+            blamed = added(result.redundant, m_redundantBeforeBatch);
+            what = tr("That would over-constrain the sketch");
+        }
+        if (!blamed.empty()) {
+            const std::vector<core::Id> blockers = blockersOf(m_sketch, blamed);
+            QStringList names;
+            for (core::Id id : blockers) {
+                names << describeItem(m_sketch, id);
+            }
+            if (!names.isEmpty()) {
+                what += tr(": %1").arg(names.join(QStringLiteral(", ")));
+            }
+            problem = what;
+            // Undone: as it was before the batch.
+            m_sketch = std::move(m_beforeBatch);
+            m_history = std::move(m_historyBeforeBatch);
+            m_resultStale = true;
+            notifyChanged();
+        }
+    }
+    if (!problem) {
+        // The fills, caught up (see resolve): carried with what moved, their areas found again.
+        core::regions::carryFills(m_sketch, m_beforeBatch);
+        core::regions::refreshFills(m_sketch);
+        notifyChanged();
+    }
+    m_beforeBatch = {};
+    m_historyBeforeBatch = {};
+    if (problem && m_transactionDepth == 1) {
+        abandonTransaction();  // (the batch was all of it: no undo step for nothing)
+    }
+    endTransaction();
+    return problem;
+}
+
 void Document::notifyChanged()
 {
     // In a transaction (a script or plugin running), the panels and the view hear of it once, at
@@ -1370,18 +1483,22 @@ void Document::resolve(const core::Sketch* before)
     // In a transaction (a script or plugin running: edit after edit), an edit that leaves
     // everything solved (new geometry where it belongs) isn't diagnosed now: that's most of a
     // solve's time, and grows with the drawing. What it would report is worked out when asked.
-    if (inTransaction() && core::alreadySolved(m_sketch)) {
+    if (inTransaction() && stillSolved(before, m_sketch)) {
         m_resultStale = true;
     }
     else {
         m_result = core::solve(m_sketch);
         m_resultStale = false;
     }
+    m_batchSolved = true;  // (either way, as solving leaves it: see stillSolved)
     textshapes::refreshPathTexts(m_sketch);  // text along a curve follows it
     if (textshapes::fitBoxes(m_sketch)) {    // boxes that grow with their text (a new width: new lines)
         m_result = core::solve(m_sketch);
         m_resultStale = false;
         textshapes::refreshPathTexts(m_sketch);
+    }
+    if (inBatch()) {
+        return;  // (fills catch up at its end: finding their areas each edit was most of a batch's time)
     }
     if (before) {
         core::regions::carryFills(m_sketch, *before);  // a filled shape moved: its fill with it

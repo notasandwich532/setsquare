@@ -6,6 +6,7 @@
 #include "Features.h"
 #include "Modify.h"
 #include "Parameters.h"
+#include "Transform.h"
 
 #include <planegcs/GCS.h>
 
@@ -2611,6 +2612,73 @@ bool alreadySolved(Sketch& sketch)
         }
     }
     return !parameters::measure(sketch);  // (a driven parameter something follows changed: solve)
+}
+
+std::optional<bool> solvedAfterAdding(const Sketch& before, const Sketch& after)
+{
+    // Nothing that was there changed (both are ordered by id: side by side).
+    auto same = [](const auto& was, const auto& now) {
+        if (now.size() < was.size()) {
+            return false;
+        }
+        auto it = now.begin();
+        for (const auto& [id, item] : was) {
+            if (it == now.end() || it->first != id || !(it->second == item)) {
+                return false;
+            }
+            ++it;
+        }
+        return true;
+    };
+    if (!same(before.entities(), after.entities()) || !same(before.constraints(), after.constraints())
+        || before.layers().size() != after.layers().size()) {
+        return std::nullopt;
+    }
+    // What's new: curves (they hold their own points: an arc's ends on its circle) and the
+    // constraints, plain geometric ones only, on what they're on.
+    std::vector<Id> look;
+    for (auto it = after.entities().upper_bound(before.entities().empty() ? Id{0} : before.entities().rbegin()->first);
+         it != after.entities().end(); ++it) {
+        if (it->second.projectedFrom != kNoId) {
+            return std::nullopt;  // (kept where its original is: that's for the full check)
+        }
+        if (it->second.kind() != EntityKind::Point) {
+            look.push_back(it->first);
+        }
+    }
+    std::vector<Id> added;
+    for (auto it = after.constraints().upper_bound(before.constraints().empty() ? Id{0} : before.constraints().rbegin()->first);
+         it != after.constraints().end(); ++it) {
+        const Constraint& c = it->second;
+        using T = ConstraintType;
+        switch (c.type) {
+            case T::Coincident: case T::Horizontal: case T::Vertical: case T::Parallel: case T::Perpendicular:
+            case T::Tangent: case T::Equal: case T::Midpoint: case T::Concentric: case T::Symmetric:
+            case T::Collinear:
+                break;
+            default:
+                return std::nullopt;
+        }
+        for (Id r : c.refs) {
+            if (after.isReference(r)) {
+                return std::nullopt;  // (the axes aren't copied: see below)
+            }
+            look.push_back(r);
+        }
+        added.push_back(it->first);
+    }
+    if (look.empty()) {
+        return true;
+    }
+    // Just those, on their own: met as they are?
+    Sketch part;
+    const std::map<Id, Id> copied = xform::copy(after, part, look, Affine{});
+    for (Id c : added) {
+        if (!copied.contains(c)) {
+            return std::nullopt;
+        }
+    }
+    return Solver(part).satisfied();
 }
 
 SolveResult solveOnce(Sketch& sketch);
