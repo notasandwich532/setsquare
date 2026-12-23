@@ -16,6 +16,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QTimer>
 #include <QPainter>
 #include <QTemporaryDir>
@@ -488,4 +489,32 @@ TEST_CASE("Trace: curves as tangent splines; a thin curved sliver isn't taken fo
     for (const trace::Piece* a : ofKind(s, trace::Piece::Kind::Arc)) {
         CHECK(a->radius < 16);  // (no arc round the far side of a big circle either: 14 mm is its own)
     }
+}
+
+TEST_CASE("Trace Image tool: a press on its panel starts no box; a drag whose release went elsewhere ends", "[trace]")
+{
+    Fixture f;
+    f.view.setTool(ToolKind::Trace);
+    auto* tool = dynamic_cast<TraceTool*>(f.view.tool());
+    REQUIRE(tool != nullptr);
+    REQUIRE(tool->panel() != nullptr);
+    auto moveWithout = [&](QPointF at) {  // (a move with no button held)
+        QMouseEvent move(QEvent::MouseMove, at, f.view.mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(&f.view, &move);
+    };
+    // Pressed where the panel is (passed on to the canvas), then moved off it: no box follows.
+    const QPoint onPanel = tool->panel()->geometry().center();
+    QTest::mousePress(&f.view, Qt::LeftButton, {}, onPanel);
+    moveWithout(f.view.toScreen({0, 0}));
+    QTest::mouseRelease(&f.view, Qt::LeftButton, {}, f.view.toScreen({0, 0}).toPoint());
+    CHECK(tool->area().isEmpty());
+
+    // A box being dragged out whose release never came (the button let go over a menu): the next
+    // move with no button held ends it, nothing changed; the next press starts afresh.
+    const QPoint a = f.view.toScreen({-15, 10}).toPoint();
+    QTest::mousePress(&f.view, Qt::LeftButton, {}, a);
+    QTest::mouseMove(&f.view, f.view.toScreen({-5, 0}).toPoint());
+    moveWithout(f.view.toScreen({5, -5}));
+    CHECK(tool->area().isEmpty());
+    CHECK(tool->grabAt(f.view.toScreen({5, -5})) == TraceTool::Grab::None);
 }

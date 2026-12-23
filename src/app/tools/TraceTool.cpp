@@ -441,6 +441,11 @@ void TraceTool::press(const ToolEvent& e)
     if (e.button != Qt::LeftButton) {
         return;
     }
+    // (A press on the panel, where nothing in it takes it (a label, its margin), comes on to the
+    // canvas under it: not a box to start, whatever's under the panel.)
+    if (m_panel && m_panel->isVisible() && m_panel->geometry().contains(e.screen.toPoint())) {
+        return;
+    }
     const Id hit = view().imageAt(e.world);
     const bool onOurs = m_image != kNoId && doc().sketch().image(m_image).contains({e.world.x, e.world.y});
     Grab grab = grabAt(e.screen);
@@ -463,6 +468,13 @@ void TraceTool::press(const ToolEvent& e)
 
 void TraceTool::move(const ToolEvent& e)
 {
+    // A drag whose button isn't held any more: its release went elsewhere (to the panel, a menu
+    // that closed): over, nothing changed.
+    if (m_grab != Grab::None && !(e.buttons & Qt::LeftButton)) {
+        m_grab = Grab::None;
+        m_dragged = false;
+        refresh();
+    }
     if (m_grab == Grab::None) {
         const Grab hover = grabAt(e.screen);
         if (hover != m_hover) {
