@@ -71,6 +71,8 @@ private:
     QLabel* m_areaNote = nullptr;
     QComboBox* m_pick = nullptr;
     QSpinBox* m_threshold = nullptr;
+    QCheckBox* m_autoThreshold = nullptr;
+    QSpinBox* m_close = nullptr;
     QToolButton* m_colour = nullptr;
     QSpinBox* m_closeness = nullptr;
     QDoubleSpinBox* m_blur = nullptr;

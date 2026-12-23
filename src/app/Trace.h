@@ -30,14 +30,18 @@ enum class Pick
 struct Options
 {
     Pick pick = Pick::Dark;
-    int threshold = 128;         // Dark/Light: the brightness (0..255) it's split at
+    int threshold = -1;          // Dark/Light: the brightness (0..255) it's split at; -1: found
+                                 // from the picture (Otsu's method: what best splits it in two)
     QColor colour = Qt::black;   // Colour: the colour picked out
-    int closeness = 60;          // Colour: how far from it still counts (RGB distance, 0..442)
+    double closeness = 20;       // Colour: how far from it still counts (CIE Lab distance: about
+                                 // 2 just noticeable, 10 clearly different, 50 another colour)
     double blur = 0.0;           // pixels: the picture smoothed first (a photo's grain)
+    int close = 0;               // pixels: gaps narrower than about twice this closed up
     int despeckle = 8;           // areas (or holes) of fewer pixels than this are left out
     double smoothness = 1.0;     // Potrace's corner threshold: 0 all corners .. 1.33 all curves
     bool simple = true;          // lines, arcs and circles where they fit (else splines and lines)
     double tolerance = 1.0;      // pixels: how far simple geometry may stray from the outline
+    bool subpixel = true;        // the outline moved onto the picture's edges between pixels
 };
 
 // One piece of an outline, in the drawing's coordinates.
@@ -56,6 +60,7 @@ struct Piece
     double radius = 0.0;
     bool closed = false;  // (a spline that's the whole outline)
     bool reversed = false;  // (an arc running against the outline: its start is the outline's later end)
+    double error = 0.0;     // pixels: the furthest the traced edge is from it
 };
 
 // A closed outline: each piece ends where the next starts.
@@ -72,8 +77,19 @@ struct Result
     QColor colour;                    // the picked pixels' average
     int picked = 0;                   // pixels picked
     QRect area;                       // the picture's pixels traced
+    int threshold = -1;               // Dark/Light: the brightness it split at (found, or given)
     // What it's made of.
     int lines = 0, arcs = 0, circles = 0, splines = 0;
+    // How well it follows the traced edge (pixels): the furthest, and on average (RMS).
+    double worst = 0.0, rms = 0.0;
+    double perPixel = 0.0;  // mm a pixel (for saying it in mm)
+};
+
+// A piece of the result as points to draw, and how far it strays (its error / the tolerance).
+struct Drawn
+{
+    std::vector<core::Vec2> points;
+    double strays = 0.0;
 };
 
 // The image's picture (null if it can't be decoded).
@@ -93,8 +109,8 @@ QImage picked(const QImage& picture, QRect area, const Options& options);
 // Traces `area` of the image's picture (empty: all of it).
 Result trace(const core::Image& image, const QImage& picture, QRect area, const Options& options);
 
-// Points along each outline's pieces, to draw a preview.
-std::vector<std::vector<core::Vec2>> polylines(const Result& result);
+// Each piece as points along it, to draw a preview; how far each strays, against `tolerance`.
+std::vector<Drawn> drawn(const Result& result, double tolerance);
 
 // Adds the traced outlines to the sketch, in a new sublayer of the active layer ("Trace"), filled
 // with `fill` if it's valid. Returns the new sublayer.

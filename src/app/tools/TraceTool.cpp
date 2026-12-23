@@ -24,7 +24,9 @@ using core::kNoId;
 namespace
 {
 const QColor kAccent(0x4d, 0xa3, 0xff);
-const QColor kPreview(0xff, 0x6d, 0x3d);
+const QColor kClose(0x5c, 0xc9, 0x7b);  // (the preview: follows the edge closely)
+const QColor kNear(0xf2, 0xb3, 0x3d);   // (within the tolerance)
+const QColor kFar(0xe8, 0x61, 0x5c);    // (strays past it)
 
 QIcon swatch(const QColor& c)
 {
@@ -80,6 +82,8 @@ void TraceTool::activate()
 
     m_pick = m_panel->addChoice(QObject::tr("Trace"), "tracePick",
                                 {QObject::tr("Dark parts"), QObject::tr("Light parts"), QObject::tr("A colour")});
+    m_autoThreshold = m_panel->addCheck(QObject::tr("Find threshold"), "traceAutoThreshold", true);
+    m_autoThreshold->setToolTip(QObject::tr("The brightness that best splits the picture in two (Otsu's method)"));
     m_threshold = m_panel->addCount(QObject::tr("Threshold"), "traceThreshold", 128, 0, 255);
     m_threshold->setToolTip(QObject::tr("The brightness (0-255) it's split at"));
     m_colour = new QToolButton;
@@ -87,10 +91,14 @@ void TraceTool::activate()
     m_colour->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_colour->setToolTip(QObject::tr("Click the image to pick it, or here to choose"));
     m_panel->addWidget(QObject::tr("Colour"), m_colour);
-    m_closeness = m_panel->addCount(QObject::tr("Closeness"), "traceCloseness", 60, 0, 442);
-    m_closeness->setToolTip(QObject::tr("How different from the colour a pixel may be and still count"));
+    m_closeness = m_panel->addCount(QObject::tr("Closeness"), "traceCloseness", 20, 0, 150);
+    m_closeness->setToolTip(QObject::tr("How different from the colour a pixel may look and still count: about 2 is "
+                                        "just noticeable, 10 clearly different, 50 another colour"));
     m_blur = m_panel->addNumber(QObject::tr("Smooth first"), "traceBlur", 0.0, 0.0, 20.0, QObject::tr(" px"));
     m_blur->setToolTip(QObject::tr("Blur the picture first, by this much: for a photo's grain"));
+    m_close = m_panel->addCount(QObject::tr("Close gaps"), "traceClose", 0, 0, 50);
+    m_close->setSuffix(QObject::tr(" px"));
+    m_close->setToolTip(QObject::tr("Close gaps up to about twice this wide (careful: slots that narrow close too)"));
     m_despeckle = m_panel->addCount(QObject::tr("Ignore specks"), "traceDespeckle", 8, 0, 100000);
     m_despeckle->setSuffix(QObject::tr(" px"));
     m_despeckle->setToolTip(QObject::tr("Areas (and holes) of fewer pixels than this are left out"));
@@ -160,7 +168,12 @@ void TraceTool::syncPanel()
     }
     m_syncing = true;
     const bool colour = m_pick->currentIndex() == 2;
+    m_panel->setRowVisible(m_autoThreshold, !colour);
     m_panel->setRowVisible(m_threshold, !colour);
+    m_threshold->setEnabled(!m_autoThreshold->isChecked());
+    if (m_autoThreshold->isChecked() && m_result.threshold >= 0) {
+        m_threshold->setValue(m_result.threshold);  // (what it found)
+    }
     m_panel->setRowVisible(m_colour, colour);
     m_panel->setRowVisible(m_closeness, colour);
     m_panel->setRowVisible(m_tolerance, m_simple->isChecked());
@@ -196,7 +209,18 @@ void TraceTool::syncPanel()
         count(m_result.arcs, QObject::tr("1 arc"), QObject::tr("%1 arcs"));
         count(m_result.circles, QObject::tr("1 circle"), QObject::tr("%1 circles"));
         count(m_result.splines, QObject::tr("1 spline"), QObject::tr("%1 splines"));
-        m_summary->setText(made.isEmpty() ? QObject::tr("No outlines (all specks?)") : made.join(QStringLiteral(", ")));
+        if (made.isEmpty()) {
+            m_summary->setText(QObject::tr("No outlines (all specks?)"));
+        }
+        else {
+            // How closely it follows the picture's edge (the preview is coloured by it).
+            const double mm = m_result.perPixel;
+            m_summary->setText(QObject::tr("%1\nWithin %2 px (%3 mm) of the edge, %4 px on average")
+                                   .arg(made.join(QStringLiteral(", ")))
+                                   .arg(m_result.worst, 0, 'f', 2)
+                                   .arg(m_result.worst * mm, 0, 'g', 3)
+                                   .arg(m_result.rms, 0, 'f', 2));
+        }
     }
     m_syncing = false;
 }
@@ -208,10 +232,11 @@ trace::Options TraceTool::options() const
         return o;
     }
     o.pick = m_pick->currentIndex() == 0 ? trace::Pick::Dark : m_pick->currentIndex() == 1 ? trace::Pick::Light : trace::Pick::Colour;
-    o.threshold = m_threshold->value();
+    o.threshold = m_autoThreshold->isChecked() ? -1 : m_threshold->value();
     o.colour = m_picked;
     o.closeness = m_closeness->value();
     o.blur = m_blur->value();
+    o.close = m_close->value();
     o.despeckle = m_despeckle->value();
     o.smoothness = m_smoothness->value();
     o.simple = m_simple->isChecked();
@@ -304,7 +329,7 @@ bool TraceTool::make()
         return false;
     }
     emit view().message(QObject::tr("Traced into %1: %2").arg(QString::fromStdString(doc().sketch().sublayer(sublayer).name),
-                                                             m_summary->text()));
+                                                             m_summary->text().section(QLatin1Char('\n'), 0, 0)));
     view().setTool(ToolKind::Select);  // (this tool is gone after this)
     return true;
 }
@@ -408,20 +433,26 @@ void TraceTool::paintOverlay(QPainter& painter)
         painter.setBrush(Qt::NoBrush);
         painter.drawPolygon(box);
     }
-    // What it would make.
+    // What it would make, each piece coloured by how closely it follows the edge: green within
+    // half the tolerance, amber within it, red past it.
     if (!m_boxing) {
-        QPainterPath path;
-        for (const auto& line : trace::polylines(m_result)) {
-            if (line.empty()) {
+        QPainterPath close, near, far;
+        for (const trace::Drawn& d : trace::drawn(m_result, options().tolerance)) {
+            if (d.points.empty()) {
                 continue;
             }
-            path.moveTo(view().toScreen(line.front()));
-            for (size_t i = 1; i < line.size(); ++i) {
-                path.lineTo(view().toScreen(line[i]));
+            QPainterPath& path = d.strays <= 0.5 ? close : d.strays <= 1.0 ? near : far;
+            path.moveTo(view().toScreen(d.points.front()));
+            for (size_t i = 1; i < d.points.size(); ++i) {
+                path.lineTo(view().toScreen(d.points[i]));
             }
         }
-        painter.setPen(QPen(kPreview, 1.6));
-        painter.drawPath(path);
+        painter.setPen(QPen(kClose, 1.6));
+        painter.drawPath(close);
+        painter.setPen(QPen(kNear, 1.6));
+        painter.drawPath(near);
+        painter.setPen(QPen(kFar, 1.8));
+        painter.drawPath(far);
     }
     painter.restore();
 }

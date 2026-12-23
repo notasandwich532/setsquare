@@ -381,11 +381,15 @@ s.delete(f)
 im = s.image("plan.png", at=(0, 0), width=200)   # a picture to draw over (kept in the drawing)
 s.edit_image(im, angle=5, opacity=0.4)            # placement, flips, visible
 r = s.trace(im, area=((x0, y0), (x1, y1)),        # (two opposite corners on the drawing; else all)
-            pick="dark", threshold=128,           # or pick="light"; or pick="color", color="#c8883a", closeness=60
-            blur=0, despeckle=8, smoothness=1.0,  # (pixels; pixels; 0 corners .. 1.33 curves)
+            pick="dark", threshold=None,          # (None: found, Otsu); or pick="light"; or
+                                                  # pick="color", color="#c8883a", closeness=20 (Lab)
+            blur=0, close=0, despeckle=8,         # (pixels: smoothed; gaps closed; specks left out)
+            smoothness=1.0,                       # 0 corners .. 1.33 curves
             simple=True, tolerance=1.0,           # lines, arcs, circles within tolerance (pixels)
+            subpixel=True,                        # the edge found between pixels
             fill=True)                            # the traced colour, a colour, or False
-r   # {"sublayer": "Trace", "outlines": 3, "lines": 12, "arcs": 8, "circles": 1, "splines": 0, ...}
+r   # {"sublayer": "Trace", "lines": 12, "arcs": 8, "circles": 1, "splines": 0, "threshold": 131,
+    #  "worst": 0.4, "rms": 0.1 (pixels: how far it strays from the edge), "worst_mm": 0.04, ...}
 ```
 Tracing (Potrace) makes unconstrained geometry in a new sublayer of the image's layer.
 

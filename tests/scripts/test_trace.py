@@ -32,9 +32,12 @@ assert (r["lines"], r["arcs"], r["circles"], r["splines"]) == (4, 0, 0, 0), r
 assert r["sublayer"] == "Trace" and s.sublayer.name == "Trace", r
 lines = [l for l in s.lines if l.sublayer.name == "Trace"]
 assert len(lines) == 4
-xs = sorted({round(p.x, 6) for l in lines for p in (l.p1, l.p2)})
-ys = sorted({round(p.y, 6) for l in lines for p in (l.p1, l.p2)})
-assert xs == [-5.0, -1.0] and ys == [-2.0, 2.0], (xs, ys)  # (pixel edges at 0.1 mm)
+xs = sorted({round(p.x, 3) for l in lines for p in (l.p1, l.p2)})
+ys = sorted({round(p.y, 3) for l in lines for p in (l.p1, l.p2)})
+# (The pixels' edges at 0.1 mm, give or take where the brightness crosses the threshold between
+# pixels: a quarter of one, with 60 of 255 and edges this sharp.)
+want_x, want_y = [-5.0, -1.0], [-2.0, 2.0]
+assert len(xs) == 2 and len(ys) == 2 and all(abs(a - b) < 0.03 for a, b in zip(xs + ys, want_x + want_y)), (xs, ys)
 assert len(s.fills) == 1 and s.fills[0].color.lower() == "#000000", s.fills
 assert s.solve().ok and not s.constraints
 

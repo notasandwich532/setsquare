@@ -576,14 +576,21 @@ like. Calibrate the image first and the geometry comes out at true size.
 
 Pick it on the toolbar (beside Insert Image) or from an image's row in the Browser (**Trace...**),
 then **drag a box on the image** to trace only that part (Esc: all of it again). The outline it
-would make shows as you change the settings; **OK** (Enter) makes it.
+would make shows as you change the settings, each piece coloured by how closely it follows the
+picture's edge (green: well within the tolerance, amber: within it, red: past it), and the panel
+says the furthest it strays and the average. **OK** (Enter) makes it.
+
+The edge is found between pixels (where the picture changes, not on the pixels' staircase), arcs
+are fitted to the points' real distances, and joints go where a line touches an arc: a 30 pixel
+rounded corner comes out within about 1% of its radius, a quarter turn exactly.
 
 | Input | |
 |---|---|
 | Trace | **Dark parts**, **Light parts** or **A colour** (click the image to pick it). |
-| Threshold | The brightness (0–255) dark and light are split at. |
-| Colour, Closeness | The colour picked out, and how different a pixel may be and still count. |
+| Find threshold, Threshold | The brightness (0–255) dark and light are split at: found from the picture (what best splits it in two), or set. |
+| Colour, Closeness | The colour picked out, and how different a pixel may look and still count (about 2 is just noticeable, 10 clearly different, 50 another colour). |
 | Smooth first | Blur the picture by this many pixels before tracing (for a photo's grain). |
+| Close gaps | Close gaps up to about twice this many pixels wide (slots that narrow close too). |
 | Ignore specks | Areas (and holes) smaller than this many pixels are left out. |
 | Corners | 0: everything sharp corners; 1.33: everything curves. |
 | Simple geometry | Lines, arcs and circles where they fit; off: splines between Potrace's corners. |

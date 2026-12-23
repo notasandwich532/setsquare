@@ -3167,9 +3167,9 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            py::arg("flip_v") = py::none(), py::arg("visible") = py::none(),
            "Change a reference image's placement (any of them): centre, size (width or height, mm), angle, opacity, "
            "flips, and whether it shows.")
-        .def("trace", [](const SketchH&, py::handle image, py::object area, const std::string& pick, int threshold,
-                         py::object color, int closeness, double blur, int despeckle, double smoothness, bool simple,
-                         double tolerance, py::object fill) {
+        .def("trace", [](const SketchH&, py::handle image, py::object area, const std::string& pick, py::object threshold,
+                         py::object color, double closeness, double blur, int close, int despeckle, double smoothness,
+                         bool simple, double tolerance, bool subpixel, py::object fill) {
             const Id id = idOf(image);
             if (!sketch().hasImage(id)) {
                 throw py::value_error("not an image");
@@ -3184,13 +3184,15 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             else if (pick == "light") o.pick = trace::Pick::Light;
             else if (pick == "color" || pick == "colour") o.pick = trace::Pick::Colour;
             else throw py::value_error("pick: 'dark', 'light' or 'color'");
-            o.threshold = threshold;
+            o.threshold = threshold.is_none() ? -1 : threshold.cast<int>();
             if (!color.is_none()) {
                 const core::Color c = colorArg(color);
                 o.colour = QColor(c.r, c.g, c.b);
             }
             o.closeness = closeness;
             o.blur = blur;
+            o.close = close;
+            o.subpixel = subpixel;
             o.despeckle = despeckle;
             o.smoothness = smoothness;
             o.simple = simple;
@@ -3232,17 +3234,24 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             d["splines"] = r.splines;
             d["picked"] = r.picked;
             d["color"] = r.colour.isValid() ? r.colour.name().toStdString() : std::string();
+            d["threshold"] = r.threshold;
+            d["worst"] = r.worst;  // (pixels)
+            d["rms"] = r.rms;
+            d["worst_mm"] = r.worst * r.perPixel;
             return d;
-        }, py::arg("image"), py::arg("area") = py::none(), py::arg("pick") = "dark", py::arg("threshold") = 128,
-           py::arg("color") = py::none(), py::arg("closeness") = 60, py::arg("blur") = 0.0, py::arg("despeckle") = 8,
-           py::arg("smoothness") = 1.0, py::arg("simple") = true, py::arg("tolerance") = 1.0, py::arg("fill") = true,
+        }, py::arg("image"), py::arg("area") = py::none(), py::arg("pick") = "dark", py::arg("threshold") = py::none(),
+           py::arg("color") = py::none(), py::arg("closeness") = 20.0, py::arg("blur") = 0.0, py::arg("close") = 0,
+           py::arg("despeckle") = 8, py::arg("smoothness") = 1.0, py::arg("simple") = true, py::arg("tolerance") = 1.0,
+           py::arg("subpixel") = true, py::arg("fill") = true,
            "Trace a reference image into geometry (Potrace), in a new sublayer 'Trace' of its layer. area: two opposite "
            "corners on the drawing (along the image's sides) to trace only that; else all of it. pick: 'dark' (darker "
-           "than threshold, 0-255), 'light', or 'color' (within closeness of color). blur: pixels, smoothed first "
-           "(photos); despeckle: areas of fewer pixels left out; smoothness: 0 all corners .. 1.33 all curves. simple: "
-           "lines, arcs and circles where they fit within tolerance (pixels), else splines. fill: the traced colour "
-           "(True), a colour, or False. Unconstrained. Returns what it made: {sublayer, outlines, lines, arcs, circles, "
-           "splines, picked, color}.")
+           "than threshold, 0-255; None: found from the picture, Otsu), 'light', or 'color' (within closeness of "
+           "color, as it looks: CIE Lab distance, 10 clearly different). blur: pixels, smoothed first (photos); close: "
+           "gaps up to about twice this many pixels closed; despeckle: areas of fewer pixels left out; smoothness: 0 all corners .. 1.33 all curves. simple: "
+           "lines, arcs and circles where they fit within tolerance (pixels), else splines. subpixel: the outline moved onto the "
+           "edges between pixels. fill: the traced colour (True), a colour, or False. Unconstrained. Returns what it "
+           "made: {sublayer, outlines, lines, arcs, circles, splines, picked, color, threshold, worst (pixels: the "
+           "furthest it strays from the edge), rms, worst_mm}.")
         .def_property_readonly("images", [](const SketchH&) {
             std::vector<Id> ids;
             for (const auto& [id, im] : sketch().images()) {

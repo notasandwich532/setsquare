@@ -17,6 +17,9 @@
 #include <QTest>
 
 #include <cmath>
+#include <functional>
+#include <numbers>
+#include <QRandomGenerator>
 
 using namespace core;
 using Catch::Approx;
@@ -101,9 +104,9 @@ TEST_CASE("Trace: dark shapes become circles and lines where they are, holes inc
     const trace::Piece* hole = circles[0]->radius > circles[1]->radius ? circles[1] : circles[0];
     CHECK(disc->center.x == Approx(-10).margin(0.05));
     CHECK(disc->center.y == Approx(0).margin(0.05));
-    CHECK(disc->radius == Approx(6).margin(0.1));
+    CHECK(disc->radius == Approx(6).margin(0.02));  // (0.2 px: the edge found between pixels)
     CHECK(hole->center.x == Approx(8).margin(0.05));
-    CHECK(hole->radius == Approx(3).margin(0.1));
+    CHECK(hole->radius == Approx(3).margin(0.02));
     // The rectangle's sides, where they are (within a pixel: 0.1 mm).
     double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
     for (const trace::Piece* l : ofKind(r, trace::Piece::Kind::Line)) {
@@ -117,6 +120,8 @@ TEST_CASE("Trace: dark shapes become circles and lines where they are, holes inc
     CHECK(y1 == Approx(7).margin(0.1));
     CHECK(r.insides.size() == 2);  // (the disc, the rectangle round its hole: the hole isn't one)
     CHECK(r.colour.lightness() < 40);
+    CHECK(r.worst < 0.5);  // (pixels: how far it strays from the edge)
+    CHECK(r.rms < 0.2);
 }
 
 TEST_CASE("Trace: only an area of the picture; a colour picked out; turned and mirrored images", "[trace]")
@@ -176,7 +181,13 @@ TEST_CASE("Trace: rounded corners are arcs between lines, ending where the lines
     CHECK(r.arcs == 4);
     CHECK(r.splines == 0);
     for (const trace::Piece* a : ofKind(r, trace::Piece::Kind::Arc)) {
-        CHECK(a->radius == Approx(3).margin(0.15));  // (30 px at 0.1 mm)
+        CHECK(a->radius == Approx(3).margin(0.03));  // (30 px at 0.1 mm)
+        // A quarter turn each: from where the sides touch it, not into them.
+        const Vec2 s0 = a->points[0], s1 = a->points[1];
+        const double turn = std::abs(std::remainder(std::atan2(s1.y - a->center.y, s1.x - a->center.x)
+                                                        - std::atan2(s0.y - a->center.y, s0.x - a->center.x),
+                                                    2 * std::numbers::pi));
+        CHECK(turn == Approx(std::numbers::pi / 2).margin(0.03));
         // Both ends on it exactly (made so: the ends are shared with the lines).
         for (Vec2 p : a->points) {
             CHECK(std::hypot(p.x - a->center.x, p.y - a->center.y) == Approx(a->radius).epsilon(1e-9));
@@ -229,4 +240,98 @@ TEST_CASE("Trace Image tool: the image's preview; a box for part of it; OK makes
     REQUIRE(s.fills().size() == 1);  // (the rectangle round its hole)
     CHECK(s.fills().begin()->second.color.r < 60);
     CHECK(f.view.toolKind() == ToolKind::Select);  // (done)
+}
+
+namespace
+{
+// A picture drawn by `draw` at 4x and shrunk (edges smoothed as a camera's are), then blurred and
+// given noise if asked, as a 0.1 mm a pixel image.
+core::Image drawn(const QTemporaryDir& dir, QSize size, const std::function<void(QPainter&)>& draw, double noise = 0,
+                  QColor paper = Qt::white)
+{
+    QImage big(size * 4, QImage::Format_RGB32);
+    big.fill(paper);
+    {
+        QPainter p(&big);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.scale(4, 4);
+        draw(p);
+    }
+    QImage picture = big.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    if (noise > 0) {
+        QRandomGenerator random(7);
+        for (int y = 0; y < picture.height(); ++y) {
+            for (int x = 0; x < picture.width(); ++x) {
+                const QColor c = picture.pixelColor(x, y);
+                auto grain = [&](int v) { return std::clamp(v + static_cast<int>((random.generateDouble() - 0.5) * 2 * noise), 0, 255); };
+                picture.setPixelColor(x, y, QColor(grain(c.red()), grain(c.green()), grain(c.blue())));
+            }
+        }
+    }
+    const QString path = dir.filePath(QStringLiteral("drawn%1.png").arg(QRandomGenerator::global()->generate()));
+    picture.save(path);
+    core::Image im = images::load(path);
+    im.width = size.width() / 10.0;
+    return im;
+}
+}  // namespace
+
+TEST_CASE("Trace: a slot in a noisy, turned photo is still two lines and two arcs, the right size", "[trace]")
+{
+    QTemporaryDir dir;
+    const core::Image im = drawn(dir, {300, 200}, [](QPainter& p) {
+        p.translate(150, 100);
+        p.rotate(17);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(40, 40, 40));
+        p.drawRoundedRect(QRectF(-95, -35, 190, 70), 35, 35);  // (centres 120 apart, radius 35 px)
+    }, 30);
+    trace::Options o;
+    o.blur = 1;
+    const trace::Result r = trace::trace(im, trace::decode(im), {}, o);
+    CHECK(r.lines == 2);
+    CHECK(r.arcs == 2);
+    CHECK(r.splines == 0);
+    for (const trace::Piece* a : ofKind(r, trace::Piece::Kind::Arc)) {
+        CHECK(a->radius == Approx(3.5).margin(0.07));  // (2%)
+    }
+    for (const trace::Piece* l : ofKind(r, trace::Piece::Kind::Line)) {
+        const double length = std::hypot(l->points[1].x - l->points[0].x, l->points[1].y - l->points[0].y);
+        CHECK(length == Approx(12).margin(0.25));
+    }
+    CHECK(r.worst < 1.0);
+}
+
+TEST_CASE("Trace: the threshold found from the picture; gaps closed if asked", "[trace]")
+{
+    QTemporaryDir dir;
+    // Mid grey shapes on a lighter grey (not black on white: the fixed 128 would miss them).
+    const core::Image grey = drawn(dir, {200, 100}, [](QPainter& p) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(150, 150, 150));
+        p.drawRect(QRectF(20, 20, 60, 60));
+        p.drawEllipse(QPointF(140, 50), 30, 30);
+    }, 0, QColor(215, 215, 215));
+    trace::Options o;  // (threshold found)
+    trace::Result r = trace::trace(grey, trace::decode(grey), {}, o);
+    CHECK(r.threshold > 150);
+    CHECK(r.threshold < 215);
+    CHECK(r.lines == 4);
+    CHECK(r.circles == 1);
+    o.threshold = 128;  // (given: nothing that dark)
+    CHECK(trace::trace(grey, trace::decode(grey), {}, o).outlines.empty());
+
+    // Two squares 2 px apart: two outlines; gaps closed: one.
+    const core::Image gap = drawn(dir, {200, 100}, [](QPainter& p) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(Qt::black);
+        p.drawRect(QRectF(20, 20, 60, 60));
+        p.drawRect(QRectF(82, 20, 60, 60));
+    });
+    trace::Options g;
+    CHECK(trace::trace(gap, trace::decode(gap), {}, g).outlines.size() == 2);
+    g.close = 2;
+    const trace::Result closed = trace::trace(gap, trace::decode(gap), {}, g);
+    CHECK(closed.outlines.size() == 1);
+    CHECK(closed.lines == 4);
 }

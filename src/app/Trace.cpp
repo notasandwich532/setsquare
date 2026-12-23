@@ -10,10 +10,14 @@
 #include <QObject>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <numbers>
+#include <optional>
 
 namespace trace
 {
@@ -124,14 +128,147 @@ void blur(Pixels& p, double radius)
     }
 }
 
-bool isPicked(const float* c, const Options& o)
+double brightness(const float* c)
 {
-    if (o.pick == Pick::Colour) {
-        const double dr = c[0] - o.colour.red(), dg = c[1] - o.colour.green(), db = c[2] - o.colour.blue();
-        return std::sqrt(dr * dr + dg * dg + db * db) <= o.closeness;
+    return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+}
+
+// sRGB (0..255) to CIE L*a*b* (D65): distances in it are about how different colours look.
+std::array<double, 3> toLab(double r, double g, double b)
+{
+    auto linear = [](double v) {
+        v /= 255.0;
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    const double R = linear(r), G = linear(g), B = linear(b);
+    const double X = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047;
+    const double Y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+    const double Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
+    auto f = [](double t) { return t > 216.0 / 24389 ? std::cbrt(t) : (24389.0 / 27 * t + 16) / 116; };
+    return {116 * f(Y) - 16, 500 * (f(X) - f(Y)), 200 * (f(Y) - f(Z))};
+}
+
+// The brightness that best splits the area's pixels in two (Otsu's method: the most variance
+// between the two sides).
+int otsu(const Pixels& p)
+{
+    std::array<double, 256> hist{};
+    for (int y = 0; y < p.h; ++y) {
+        for (int x = 0; x < p.w; ++x) {
+            hist[std::clamp(static_cast<int>(brightness(p.at(x, y))), 0, 255)] += 1;
+        }
     }
-    const double brightness = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
-    return o.pick == Pick::Dark ? brightness < o.threshold : brightness >= o.threshold;
+    const double total = static_cast<double>(p.w) * p.h;
+    double sumAll = 0;
+    for (int i = 0; i < 256; ++i) {
+        sumAll += i * hist[i];
+    }
+    double below = 0, sumBelow = 0, best = -1;
+    int at = 128;
+    for (int t = 1; t < 256; ++t) {  // (split: below t, and t up)
+        below += hist[t - 1];
+        sumBelow += (t - 1) * hist[t - 1];
+        const double above = total - below;
+        if (below == 0 || above == 0) {
+            continue;
+        }
+        const double m0 = sumBelow / below, m1 = (sumAll - sumBelow) / above;
+        const double between = below * above * (m0 - m1) * (m0 - m1);
+        if (between > best) {
+            best = between;
+            at = t;
+        }
+    }
+    return at;
+}
+
+// How far each pixel is from being picked: below 0 it is; the traced edge is where it's 0. (A
+// smooth measure, not just yes or no, so the edge can be found between pixels.)
+struct Field
+{
+    int w = 0, h = 0;
+    std::vector<float> f;
+    bool picked(int x, int y) const { return f[static_cast<size_t>(y) * w + x] < 0; }
+    // At a place in the area (its pixels' corners at whole numbers): between pixels' centres.
+    double at(double x, double y) const
+    {
+        const double u = std::clamp(x - 0.5, 0.0, w - 1.0), v = std::clamp(y - 0.5, 0.0, h - 1.0);
+        const int i = std::min(static_cast<int>(u), w - 2 < 0 ? 0 : w - 2), j = std::min(static_cast<int>(v), h - 2 < 0 ? 0 : h - 2);
+        const int i1 = std::min(i + 1, w - 1), j1 = std::min(j + 1, h - 1);
+        const double fu = u - i, fv = v - j;
+        auto F = [&](int a, int b) { return static_cast<double>(f[static_cast<size_t>(b) * w + a]); };
+        return (F(i, j) * (1 - fu) + F(i1, j) * fu) * (1 - fv) + (F(i, j1) * (1 - fu) + F(i1, j1) * fu) * fv;
+    }
+};
+
+Field fieldOf(const Pixels& p, const Options& o, int threshold)
+{
+    Field field;
+    field.w = p.w;
+    field.h = p.h;
+    field.f.resize(static_cast<size_t>(p.w) * p.h);
+    const std::array<double, 3> target = toLab(o.colour.red(), o.colour.green(), o.colour.blue());
+    for (int y = 0; y < p.h; ++y) {
+        for (int x = 0; x < p.w; ++x) {
+            const float* c = p.at(x, y);
+            double v = 0;
+            if (o.pick == Pick::Colour) {
+                const std::array<double, 3> lab = toLab(c[0], c[1], c[2]);
+                v = std::hypot(lab[0] - target[0], lab[1] - target[1], lab[2] - target[2]) - o.closeness - 1e-3;
+            }
+            else if (o.pick == Pick::Dark) {
+                v = brightness(c) - threshold;
+            }
+            else {
+                v = threshold - brightness(c) - 1e-3;  // (at the threshold: light)
+            }
+            field.f[static_cast<size_t>(y) * p.w + x] = static_cast<float>(v);
+        }
+    }
+    return field;
+}
+
+// The picked pixels, gaps narrower than about twice `close` closed (grown by it, then shrunk).
+std::vector<std::uint8_t> maskOf(const Field& field, int close)
+{
+    const int w = field.w, h = field.h;
+    std::vector<std::uint8_t> m(static_cast<size_t>(w) * h);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            m[static_cast<size_t>(y) * w + x] = field.picked(x, y) ? 1 : 0;
+        }
+    }
+    if (close <= 0) {
+        return m;
+    }
+    // Grown (any picked within `close`, across then down), then shrunk (all picked within it).
+    auto pass = [&](bool grow, bool across) {
+        std::vector<std::uint8_t> out(m.size());
+        const int n = across ? w : h, lines = across ? h : w;
+        for (int l = 0; l < lines; ++l) {
+            int count = 0;  // (picked in the window)
+            auto at = [&](int i) { return m[across ? static_cast<size_t>(l) * w + i : static_cast<size_t>(i) * w + l]; };
+            for (int i = 0; i < std::min(close, n); ++i) {
+                count += at(i);
+            }
+            for (int i = 0; i < n; ++i) {
+                if (i + close < n) {
+                    count += at(i + close);
+                }
+                if (i - close - 1 >= 0) {
+                    count -= at(i - close - 1);
+                }
+                const int span = std::min(n - 1, i + close) - std::max(0, i - close) + 1;
+                out[across ? static_cast<size_t>(l) * w + i : static_cast<size_t>(i) * w + l] = grow ? count > 0 : count == span;
+            }
+        }
+        m = std::move(out);
+    };
+    pass(true, true);
+    pass(true, false);
+    pass(false, true);
+    pass(false, false);
+    return m;
 }
 
 QRect clipped(const QImage& picture, QRect area)
@@ -219,7 +356,7 @@ double sweepAbout(const std::vector<Vec2>& pts, Vec2 c, bool& oneWay)
         const double a0 = std::atan2(pts[i - 1].y - c.y, pts[i - 1].x - c.x);
         const double a1 = std::atan2(pts[i].y - c.y, pts[i].x - c.x);
         const double d = std::remainder(a1 - a0, 2 * std::numbers::pi);
-        if (std::abs(d) > 1e-9) {
+        if (std::abs(d) > 0.01) {  // (a hair back, where an edge point was moved: not turning back)
             const int s = d > 0 ? 1 : -1;
             if (sign != 0 && s != sign) {
                 oneWay = false;
@@ -229,6 +366,93 @@ double sweepAbout(const std::vector<Vec2>& pts, Vec2 c, bool& oneWay)
         total += d;
     }
     return total;
+}
+
+// The least squares fit above (Kasa's) is a fast guess, but it comes out small on a short arc.
+// These refine one to the points' real distances from it (Gauss-Newton), robustly: a point the
+// further it strays the less it counts (soft L1, beyond `scale`), so a few bad ones don't bend it.
+
+// A circle: its centre and radius.
+void refineCircle(const std::vector<Vec2>& pts, Vec2& c, double& r, double scale)
+{
+    for (int it = 0; it < 10; ++it) {
+        double A[3][3] = {}, b[3] = {};
+        for (Vec2 p : pts) {
+            const double d = dist(p, c);
+            if (d < 1e-12) {
+                continue;
+            }
+            const double res = d - r;
+            const double J[3] = {-(p.x - c.x) / d, -(p.y - c.y) / d, -1.0};
+            const double w = 1 / std::sqrt(1 + (res / scale) * (res / scale));
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    A[i][j] += w * J[i] * J[j];
+                }
+                b[i] += w * J[i] * res;
+            }
+        }
+        // (A x = b, by Cramer's rule; the step is -x.)
+        auto det3 = [](const double m[3][3]) {
+            return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        };
+        const double D = det3(A);
+        if (std::abs(D) < 1e-18) {
+            return;
+        }
+        double x[3];
+        for (int k = 0; k < 3; ++k) {
+            double M[3][3];
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    M[i][j] = j == k ? b[i] : A[i][j];
+                }
+            }
+            x[k] = det3(M) / D;
+        }
+        c = {c.x - x[0], c.y - x[1]};
+        r -= x[2];
+        if (std::abs(x[0]) + std::abs(x[1]) + std::abs(x[2]) < 1e-9) {
+            return;
+        }
+    }
+}
+
+// An arc whose ends are s and e: its centre stays on their perpendicular bisector (so both are on
+// it exactly), moved along it.
+void refineOnBisector(const std::vector<Vec2>& pts, Vec2 s, Vec2 e, Vec2& c, double& r, double scale)
+{
+    const Vec2 mid = mul(add(s, e), 0.5);
+    Vec2 n{-(e.y - s.y), e.x - s.x};
+    n = mul(n, 1 / len(n));
+    double t = dot(sub(c, mid), n);
+    for (int it = 0; it < 10; ++it) {
+        const Vec2 cc = add(mid, mul(n, t));
+        const double rr = dist(s, cc);
+        double num = 0, den = 0;
+        for (Vec2 p : pts) {
+            const double dp = dist(p, cc);
+            if (dp < 1e-12 || rr < 1e-12) {
+                continue;
+            }
+            const double res = dp - rr;
+            const double J = -dot(sub(p, cc), n) / dp + dot(sub(s, cc), n) / rr;
+            const double w = 1 / std::sqrt(1 + (res / scale) * (res / scale));
+            num += w * J * res;
+            den += w * J * J;
+        }
+        if (den < 1e-18) {
+            break;
+        }
+        const double step = num / den;
+        t -= step;
+        if (std::abs(step) < 1e-9) {
+            break;
+        }
+    }
+    c = add(mid, mul(n, t));
+    r = dist(s, c);
 }
 
 // An arc through the first and last of pts (exactly) following them all within `tol`.
@@ -255,7 +479,10 @@ ArcFit fitArc(const std::vector<Vec2>& pts, double tol, double maxRadius)
         Vec2 n{-(e.y - s.y), e.x - s.x};
         n = mul(n, 1 / len(n));
         c = add(mid, mul(n, dot(sub(c, mid), n)));
-        r = dist(s, c);
+        refineOnBisector(pts, s, e, c, r, 0.5 * tol);  // (then to the points' real distances)
+        if (!(r <= maxRadius)) {
+            return a;
+        }
     }
     double worst = 0;
     for (Vec2 p : pts) {
@@ -352,6 +579,37 @@ size_t longest(size_t i, size_t last, size_t first, F&& fits)
     return good;
 }
 
+// How far points are from the fit spline through `through`: the furthest (stopping once past
+// `stop`), and the sum of their squares.
+double splineError(const std::vector<Vec2>& pts, const std::vector<Vec2>& through, bool closed, double stop = 1e300,
+                   double* sumSq = nullptr)
+{
+    std::vector<Vec2> along;
+    for (const auto& b : core::curve::splineBeziers(through, core::SplineKind::Fit, closed)) {
+        for (int k = 0; k <= 16; ++k) {
+            along.push_back(b.at(k / 16.0));
+        }
+    }
+    double worst = 0;
+    for (Vec2 p : pts) {
+        double best = 1e300;
+        for (size_t i = 0; i + 1 < along.size(); ++i) {
+            best = std::min(best, toSegment(p, along[i], along[i + 1]));
+        }
+        if (along.size() == 1) {
+            best = dist(p, along[0]);
+        }
+        worst = std::max(worst, best);
+        if (sumSq) {
+            *sumSq += best * best;
+        }
+        if (worst > stop) {
+            break;
+        }
+    }
+    return worst;
+}
+
 // The points a fit spline needs to follow pts within tol (every k-th of them, as few as do).
 std::vector<Vec2> splineThrough(const std::vector<Vec2>& pts, double tol, bool closed)
 {
@@ -368,24 +626,7 @@ std::vector<Vec2> splineThrough(const std::vector<Vec2>& pts, double tol, bool c
         if (through.size() < (closed ? 3u : 2u)) {
             continue;
         }
-        std::vector<Vec2> along;
-        for (const auto& b : core::curve::splineBeziers(through, core::SplineKind::Fit, closed)) {
-            for (int k = 0; k <= 16; ++k) {
-                along.push_back(b.at(k / 16.0));
-            }
-        }
-        double worst = 0;
-        for (Vec2 p : pts) {
-            double best = 1e300;
-            for (Vec2 q : along) {
-                best = std::min(best, dist(p, q));
-            }
-            worst = std::max(worst, best);
-            if (worst > tol) {
-                break;
-            }
-        }
-        if (worst <= tol) {
+        if (splineError(pts, through, closed, tol) <= tol) {
             break;
         }
     }
@@ -474,8 +715,8 @@ void absorb(std::vector<Draft>& pieces, double tol, double maxRadius)
         changed = false;
         for (size_t k = 0; k < pieces.size(); ++k) {
             Draft& d = pieces[k];
-            if (d.kind == Piece::Kind::Spline || dist(d.pts.front(), d.pts.back()) >= stub) {
-                continue;
+            if (dist(d.pts.front(), d.pts.back()) >= stub) {
+                continue;  // (a spline's too: a short one, a bit no line or arc took, is a stub)
             }
             for (const bool next : {true, false}) {
                 if ((next && k + 1 >= pieces.size()) || (!next && k == 0)) {
@@ -577,15 +818,169 @@ std::vector<Draft> segment(const std::vector<Vec2>& p, double tol, double maxRad
     return out;
 }
 
-// An outline's pieces, from Potrace's segments.
-std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double maxRadius)
+// The line through points that's nearest them all (total least squares): a point on it, its way.
+void fitLine(const std::vector<Vec2>& pts, Vec2& at, Vec2& way)
+{
+    Vec2 m;
+    for (Vec2 p : pts) {
+        m = add(m, p);
+    }
+    m = mul(m, 1.0 / static_cast<double>(pts.size()));
+    double sxx = 0, syy = 0, sxy = 0;
+    for (Vec2 p : pts) {
+        sxx += (p.x - m.x) * (p.x - m.x);
+        syy += (p.y - m.y) * (p.y - m.y);
+        sxy += (p.x - m.x) * (p.y - m.y);
+    }
+    const double angle = 0.5 * std::atan2(2 * sxy, sxx - syy);
+    at = m;
+    way = {std::cos(angle), std::sin(angle)};
+}
+
+// Where the joints between an outline's pieces go, from the shapes the pieces are (not where the
+// greedy fitting happened to stop): an arc's circle fitted to its middle (surely on it); a joint
+// between a line and an arc it (nearly) touches, where it touches; else where the two cross; two
+// lines, where they meet. Then each arc fitted through its ends again. (Joints move only a little:
+// within ten tolerances.)
+void settleJoints(std::vector<Draft>& pieces, double tol, double maxRadius)
+{
+    const size_t n = pieces.size();
+    if (n < 2) {
+        return;
+    }
+    struct Shape
+    {
+        bool round = false;
+        Vec2 c;          // round: the centre
+        double r = 0;    // round: the radius
+        Vec2 at, way;    // straight: a point, its way
+        bool known = false;
+    };
+    std::vector<Shape> shapes(n);
+    for (size_t k = 0; k < n; ++k) {
+        const Draft& d = pieces[k];
+        Shape& s = shapes[k];
+        if (d.kind == Piece::Kind::Arc) {
+            const size_t m = d.pts.size();
+            const size_t skip = m / 5;  // (the middle three fifths)
+            std::vector<Vec2> middle(d.pts.begin() + static_cast<std::ptrdiff_t>(skip), d.pts.end() - static_cast<std::ptrdiff_t>(skip));
+            Vec2 c;
+            double r = 0;
+            if (middle.size() >= 5 && fitCircle(middle, c, r) && r <= maxRadius) {
+                refineCircle(middle, c, r, 0.5 * tol);
+                s = {true, c, r, {}, {}, true};
+            }
+        }
+        else if (d.kind == Piece::Kind::Line && d.pts.size() >= 2) {
+            Vec2 at, way;
+            fitLine(d.pts, at, way);
+            s = {false, {}, 0, at, way, true};
+        }
+    }
+    auto onLine = [](const Shape& l, Vec2 p) { return add(l.at, mul(l.way, dot(sub(p, l.at), l.way))); };
+    for (size_t k = 0; k < n; ++k) {
+        Draft& a = pieces[k];
+        Draft& b = pieces[(k + 1) % n];
+        const Shape& A = shapes[k];
+        const Shape& B = shapes[(k + 1) % n];
+        if (!A.known || !B.known) {
+            continue;
+        }
+        const Vec2 old = a.pts.back();
+        std::optional<Vec2> joint;
+        if (!A.round && !B.round) {
+            const double den = cross(A.way, B.way);
+            if (std::abs(den) > 0.05) {  // (not about parallel)
+                const double t = cross(sub(B.at, A.at), B.way) / den;
+                joint = add(A.at, mul(A.way, t));
+            }
+        }
+        else if (A.round != B.round) {
+            const Shape& circle = A.round ? A : B;
+            const Shape& line = A.round ? B : A;
+            const Vec2 foot = onLine(line, circle.c);
+            const double d = dist(foot, circle.c);
+            if (std::abs(d - circle.r) <= tol) {
+                joint = foot;  // (touching: where)
+            }
+            else if (d < circle.r) {
+                const double h = std::sqrt(circle.r * circle.r - d * d);
+                const Vec2 p1 = add(foot, mul(line.way, h)), p2 = sub(foot, mul(line.way, h));
+                joint = dist(p1, old) < dist(p2, old) ? p1 : p2;
+            }
+        }
+        else {
+            const double d = dist(A.c, B.c);
+            if (d > 1e-9) {
+                const Vec2 u = mul(sub(B.c, A.c), 1 / d);
+                if (std::abs(d - (A.r + B.r)) <= tol || std::abs(d - std::abs(A.r - B.r)) <= tol) {
+                    // (Touching, outside or in: on the line through their centres.)
+                    const bool inside = std::abs(d - std::abs(A.r - B.r)) <= tol;
+                    joint = add(A.c, mul(u, inside && A.r < B.r ? -A.r : A.r));
+                }
+                else if (d < A.r + B.r && d > std::abs(A.r - B.r)) {
+                    const double x = (d * d + A.r * A.r - B.r * B.r) / (2 * d), h = std::sqrt(std::max(0.0, A.r * A.r - x * x));
+                    const Vec2 m = add(A.c, mul(u, x)), v{-u.y, u.x};
+                    const Vec2 p1 = add(m, mul(v, h)), p2 = sub(m, mul(v, h));
+                    joint = dist(p1, old) < dist(p2, old) ? p1 : p2;
+                }
+            }
+        }
+        if (joint && dist(*joint, old) <= 10 * tol + 2.0) {
+            a.pts.back() = *joint;
+            b.pts.front() = *joint;
+            if (a.kind == Piece::Kind::Spline && !a.through.empty()) {
+                a.through.back() = *joint;
+            }
+            if (b.kind == Piece::Kind::Spline && !b.through.empty()) {
+                b.through.front() = *joint;
+            }
+        }
+    }
+    // Each arc through its (perhaps moved) ends: its centre where its circle's was, moved onto their
+    // perpendicular bisector.
+    for (size_t k = 0; k < n; ++k) {
+        Draft& d = pieces[k];
+        if (d.kind != Piece::Kind::Arc || !shapes[k].known) {
+            continue;
+        }
+        const Vec2 s = d.pts.front(), e = d.pts.back();
+        if (dist(s, e) < 1e-9) {
+            continue;
+        }
+        const Vec2 mid = mul(add(s, e), 0.5);
+        Vec2 nrm{-(e.y - s.y), e.x - s.x};
+        nrm = mul(nrm, 1 / len(nrm));
+        d.center = add(mid, mul(nrm, dot(sub(shapes[k].c, mid), nrm)));
+        d.radius = dist(s, d.center);
+    }
+}
+
+// Moves a point along a direction to where the picture's edge is (its nearest, within reach).
+using EdgeFinder = std::function<Vec2(Vec2 at, Vec2 normal)>;
+
+// An outline's pieces, from Potrace's segments (its points moved onto the edge by `edge`, if given:
+// Potrace's are on the pixels' corners, a staircase that biases what's fitted to it).
+std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double maxRadius, const EdgeFinder& edge)
 {
     const double tol = std::max(0.05, o.tolerance);
     std::vector<Draft> out;
-    const Ring ring = ringOf(segs);
+    Ring ring = ringOf(segs);
     const size_t n = ring.pts.size();
     if (n < 3) {
         return out;
+    }
+    if (edge) {
+        // Each across the outline, from where its neighbours put it (a corner: across its middle,
+        // which on a picture's rounded-off corner is where its edge is nearest the corner).
+        const std::vector<Vec2> was = ring.pts;
+        for (size_t k = 0; k < n; ++k) {
+            const Vec2 along = sub(was[(k + 1) % n], was[(k + n - 1) % n]);
+            const double l = len(along);
+            if (l > 1e-9) {
+                ring.pts[k] = edge(was[k], {-along.y / l, along.x / l});
+            }
+        }
     }
     std::vector<size_t> corners;
     for (size_t k = 0; k < n; ++k) {
@@ -637,6 +1032,7 @@ std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double ma
         Vec2 c;
         double r = 0;
         if (fitCircle(ring.pts, c, r) && r <= maxRadius) {
+            refineCircle(ring.pts, c, r, 0.5 * tol);
             double worst = 0;
             for (Vec2 p : ring.pts) {
                 worst = std::max(worst, std::abs(dist(p, c) - r));
@@ -681,6 +1077,7 @@ std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double ma
                 out.pop_back();
             }
         }
+        settleJoints(out, tol, maxRadius);
         return out;
     }
     for (size_t c = 0; c < corners.size(); ++c) {
@@ -727,6 +1124,7 @@ std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double ma
         out[0] = pair[0];
         out[1] = pair[1];
     }
+    settleJoints(out, tol, maxRadius);
     return out;
 }
 
@@ -810,6 +1208,33 @@ std::vector<Vec2> polygonOf(const std::vector<Seg>& segs)
     return pts;
 }
 
+// How far a piece strays from the edge points it covers: the furthest; their squares added to
+// sumSq, their number to count.
+double pieceError(const Draft& d, double& sumSq, size_t& count)
+{
+    double worst = 0;
+    count += d.pts.size();
+    switch (d.kind) {
+        case Piece::Kind::Spline: return splineError(d.pts, d.through, d.closed, 1e300, &sumSq);
+        case Piece::Kind::Line:
+            for (Vec2 p : d.pts) {
+                const double e = toSegment(p, d.pts.front(), d.pts.back());
+                worst = std::max(worst, e);
+                sumSq += e * e;
+            }
+            return worst;
+        case Piece::Kind::Arc:
+        case Piece::Kind::Circle:
+            for (Vec2 p : d.pts) {
+                const double e = std::abs(dist(p, d.center) - d.radius);
+                worst = std::max(worst, e);
+                sumSq += e * e;
+            }
+            return worst;
+    }
+    return worst;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -870,11 +1295,13 @@ QImage picked(const QImage& picture, QRect area, const Options& options)
     }
     Pixels p = pixelsOf(picture, area);
     blur(p, options.blur);
+    const Field field = fieldOf(p, options, options.threshold >= 0 ? options.threshold : otsu(p));
+    const std::vector<std::uint8_t> m = maskOf(field, options.close);
     QImage mask(p.w, p.h, QImage::Format_ARGB32_Premultiplied);
     for (int y = 0; y < p.h; ++y) {
         QRgb* line = reinterpret_cast<QRgb*>(mask.scanLine(y));
         for (int x = 0; x < p.w; ++x) {
-            line[x] = isPicked(p.at(x, y), options) ? qRgba(255, 255, 255, 255) : qRgba(0, 0, 0, 0);
+            line[x] = m[static_cast<size_t>(y) * p.w + x] ? qRgba(255, 255, 255, 255) : qRgba(0, 0, 0, 0);
         }
     }
     return mask;
@@ -892,6 +1319,9 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
     Pixels px = pixelsOf(picture, area);
     const Pixels original = px;
     blur(px, options.blur);
+    result.threshold = options.threshold >= 0 ? options.threshold : otsu(px);
+    const Field field = fieldOf(px, options, result.threshold);
+    const std::vector<std::uint8_t> chosen = maskOf(field, options.close);
     const int w = px.w, h = px.h;
     constexpr int bits = 8 * sizeof(potrace_word);
     const int dy = (w + bits - 1) / bits;
@@ -900,7 +1330,7 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
     for (int y = 0; y < h; ++y) {
         potrace_word* row = &map[static_cast<size_t>(h - 1 - y) * dy];
         for (int x = 0; x < w; ++x) {
-            if (isPicked(px.at(x, y), options)) {
+            if (chosen[static_cast<size_t>(y) * w + x]) {
                 row[x / bits] |= potrace_word(1) << (bits - 1 - x % bits);
                 const float* c = original.at(x, y);
                 for (int k = 0; k < 3; ++k) {
@@ -931,8 +1361,35 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
     // Potrace's coordinates (from the area's bottom-left, y up) to the picture's pixels (y down).
     auto toPixels = [&](const potrace_dpoint_t& p) { return Vec2{area.left() + p.x, area.top() + (h - p.y)}; };
     const double perPixel = image.width / picture.width();  // (mm)
+    result.perPixel = perPixel;
     auto world = [&](Vec2 p) { return toDrawing(image, picture, p.x, p.y); };
     const double maxRadius = 2.0 * std::hypot(w, h);
+
+    // The edge, between pixels: along the normal, the nearest place (within a pixel and a half)
+    // where the picked measure crosses 0 (the picture's own edge, not the bitmap's staircase).
+    EdgeFinder edge;
+    if (options.subpixel) {
+        edge = [&](Vec2 p, Vec2 n) {
+            const double x = p.x - area.left(), y = p.y - area.top();
+            double best = 1e9;
+            double prevT = -1.5, prev = field.at(x + n.x * prevT, y + n.y * prevT);
+            for (int k = 1; k <= 30; ++k) {
+                const double t = -1.5 + 0.1 * k;
+                const double v = field.at(x + n.x * t, y + n.y * t);
+                if ((prev < 0) != (v < 0) && prev != v) {
+                    const double at = prevT + (t - prevT) * prev / (prev - v);
+                    if (std::abs(at) < std::abs(best)) {
+                        best = at;
+                    }
+                }
+                prev = v;
+                prevT = t;
+            }
+            return best < 1e8 ? add(p, mul(n, best)) : p;
+        };
+    }
+    double sumSq = 0;
+    size_t count = 0;
 
     for (potrace_path_t* path = state->plist; path; path = path->next) {
         const std::vector<Seg> segs = segsOf(path->curve, toPixels);
@@ -941,9 +1398,11 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
         }
         Outline outline;
         outline.hole = path->sign == '-';
-        for (const Draft& d : fit(segs, options, maxRadius)) {
+        for (const Draft& d : fit(segs, options, maxRadius, edge)) {
             Piece piece;
             piece.kind = d.kind;
+            piece.error = pieceError(d, sumSq, count);
+            result.worst = std::max(result.worst, piece.error);
             const Vec2 s = d.pts.front(), e = d.pts.back();
             switch (d.kind) {
                 case Piece::Kind::Line:
@@ -995,20 +1454,22 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
             }
         }
     }
+    result.rms = count > 0 ? std::sqrt(sumSq / static_cast<double>(count)) : 0.0;
     return result;
 }
 
-std::vector<std::vector<Vec2>> polylines(const Result& result)
+std::vector<Drawn> drawn(const Result& result, double tolerance)
 {
-    std::vector<std::vector<Vec2>> out;
+    std::vector<Drawn> out;
     const double twoPi = 2 * std::numbers::pi;
     for (const Outline& o : result.outlines) {
-        std::vector<Vec2> line;
         for (const Piece& p : o.pieces) {
+            Drawn d;
+            d.strays = tolerance > 0 ? p.error / tolerance : 0.0;
+            std::vector<Vec2>& line = d.points;
             switch (p.kind) {
                 case Piece::Kind::Line:
-                    line.push_back(p.points[0]);
-                    line.push_back(p.points[1]);
+                    line = {p.points[0], p.points[1]};
                     break;
                 case Piece::Kind::Circle:
                     for (int k = 0; k <= 48; ++k) {
@@ -1022,15 +1483,10 @@ std::vector<std::vector<Vec2>> polylines(const Result& result)
                     while (sweep <= 0) {
                         sweep += twoPi;
                     }
-                    std::vector<Vec2> arc;
                     for (int k = 0; k <= 24; ++k) {
                         const double t = a0 + sweep * k / 24;
-                        arc.push_back({p.center.x + p.radius * std::cos(t), p.center.y + p.radius * std::sin(t)});
+                        line.push_back({p.center.x + p.radius * std::cos(t), p.center.y + p.radius * std::sin(t)});
                     }
-                    if (p.reversed) {
-                        std::ranges::reverse(arc);
-                    }
-                    line.insert(line.end(), arc.begin(), arc.end());
                     break;
                 }
                 case Piece::Kind::Spline:
@@ -1041,9 +1497,7 @@ std::vector<std::vector<Vec2>> polylines(const Result& result)
                     }
                     break;
             }
-        }
-        if (!line.empty()) {
-            out.push_back(std::move(line));
+            out.push_back(std::move(d));
         }
     }
     return out;
