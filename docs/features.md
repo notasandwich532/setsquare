@@ -564,6 +564,33 @@ its row in the Browser) to place it.
 | Flip | **Left-right** or **Upside down**. |
 | Calibrate | Click two points on the image, then type the **Real distance** between them: the image is scaled to true size. |
 
+### <img src="../icons/trace.svg" width="24" alt=""> Trace Image
+
+Turns an image (or part of it) into geometry: the outlines of its dark parts, light parts, or a
+colour. Where they fit it uses **lines, arcs and circles** (a rounded rectangle traces as four lines
+and four arcs, a hole as a circle), and splines only where nothing simpler does. The geometry is
+unconstrained, its lines and arcs ending on shared points, so it's easy to constrain by hand. It
+goes into a new sublayer, **Trace**, of the image's layer, filled with the traced colour if you
+like. Calibrate the image first and the geometry comes out at true size.
+
+Pick it on the toolbar (beside Insert Image) or from an image's row in the Browser (**Trace...**),
+then **drag a box on the image** to trace only that part (Esc: all of it again). The outline it
+would make shows as you change the settings; **OK** (Enter) makes it.
+
+| Input | |
+|---|---|
+| Trace | **Dark parts**, **Light parts** or **A colour** (click the image to pick it). |
+| Threshold | The brightness (0–255) dark and light are split at. |
+| Colour, Closeness | The colour picked out, and how different a pixel may be and still count. |
+| Smooth first | Blur the picture by this many pixels before tracing (for a photo's grain). |
+| Ignore specks | Areas (and holes) smaller than this many pixels are left out. |
+| Corners | 0: everything sharp corners; 1.33: everything curves. |
+| Simple geometry | Lines, arcs and circles where they fit; off: splines between Potrace's corners. |
+| Tolerance | How far (in pixels) a line, arc or circle may stray from the traced outline. |
+| Fill | Fill what's traced with its average colour. |
+
+Tracing uses [Potrace](https://potrace.sourceforge.net) by Peter Selinger. Scripts: `s.trace(image, ...)`.
+
 ---
 
 ## Files: open, import, export and parts

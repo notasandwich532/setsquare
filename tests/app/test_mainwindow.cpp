@@ -107,21 +107,27 @@ TEST_CASE("The modify tools share the drawing tools' row, a tool button's width 
     REQUIRE(divider != nullptr);
     const QWidget* line = bar->widgetForAction(bar->actions().at(1));  // (a plain tool button)
     CHECK(divider->width() == line->width());
-    // Between Insert Image and Fillet, nothing else.
+    // Insert Image, Trace Image beside it; between that and Fillet, nothing else.
     const QWidget* image = nullptr;
+    const QWidget* trace = nullptr;
     const QWidget* fillet = nullptr;
     for (QAction* a : bar->actions()) {
         if (a->text().contains(QStringLiteral("Insert Image"))) {
             image = bar->widgetForAction(a);
+        }
+        if (a->text() == QStringLiteral("Trace Image")) {
+            trace = bar->widgetForAction(a);
         }
         if (a->text() == QStringLiteral("Fillet")) {
             fillet = bar->widgetForAction(a);
         }
     }
     REQUIRE(image != nullptr);
+    REQUIRE(trace != nullptr);
     REQUIRE(fillet != nullptr);
     CHECK(divider->geometry().top() == image->geometry().top());
-    CHECK(fillet->geometry().left() - image->geometry().right() <= divider->width() + 10);
+    CHECK(trace->geometry().left() - image->geometry().right() <= 10);
+    CHECK(fillet->geometry().left() - trace->geometry().right() <= divider->width() + 10);
     const QWidget* last = bar->widgetForAction(bar->actions().back());  // (Divide)
     REQUIRE(last != nullptr);
     CHECK(last->isVisible());  // all of it shows at the opening size (not in the overflow)

@@ -22,6 +22,7 @@
 #include "tools/GradientTool.h"
 #include "tools/HatchTool.h"
 #include "tools/ImageTool.h"
+#include "tools/TraceTool.h"
 #include "tools/AnnotateTool.h"
 #include "tools/MeasureTool.h"
 #include "tools/StyleTools.h"
@@ -278,6 +279,7 @@ void SketchView::setTool(ToolKind kind)
         case ToolKind::ResetFill: m_tool = std::make_unique<ResetFillTool>(*this); break;
         case ToolKind::Hatch: m_tool = std::make_unique<HatchTool>(*this); break;
         case ToolKind::Image: m_tool = std::make_unique<ImageTool>(*this); break;
+        case ToolKind::Trace: m_tool = std::make_unique<TraceTool>(*this); break;
         case ToolKind::Eyedropper: m_tool = std::make_unique<EyedropperTool>(*this); break;
         case ToolKind::Group: m_tool = std::make_unique<GroupTool>(*this); break;
         case ToolKind::Project: m_tool = std::make_unique<ProjectTool>(*this); break;
@@ -629,6 +631,12 @@ void SketchView::editImage(core::Id image)
 {
     setTool(ToolKind::Image);
     static_cast<ImageTool*>(m_tool.get())->setImage(image);
+}
+
+void SketchView::traceImage(core::Id image)
+{
+    setTool(ToolKind::Trace);
+    static_cast<TraceTool*>(m_tool.get())->setImage(image);
 }
 
 core::Id SketchView::imageAt(core::Vec2 world) const

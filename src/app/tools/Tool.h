@@ -79,6 +79,7 @@ enum class ToolKind
     Gradient,
     ResetFill,
     Image,
+    Trace,
     Eyedropper,
     Group,
     Hatch,

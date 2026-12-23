@@ -375,6 +375,20 @@ s.loose_ends()                           # curve ends that meet nothing: where a
 s.delete(f)
 ```
 
+### Reference images and tracing
+
+```python
+im = s.image("plan.png", at=(0, 0), width=200)   # a picture to draw over (kept in the drawing)
+s.edit_image(im, angle=5, opacity=0.4)            # placement, flips, visible
+r = s.trace(im, area=((x0, y0), (x1, y1)),        # (two opposite corners on the drawing; else all)
+            pick="dark", threshold=128,           # or pick="light"; or pick="color", color="#c8883a", closeness=60
+            blur=0, despeckle=8, smoothness=1.0,  # (pixels; pixels; 0 corners .. 1.33 curves)
+            simple=True, tolerance=1.0,           # lines, arcs, circles within tolerance (pixels)
+            fill=True)                            # the traced colour, a colour, or False
+r   # {"sublayer": "Trace", "outlines": 3, "lines": 12, "arcs": 8, "circles": 1, "splines": 0, ...}
+```
+Tracing (Potrace) makes unconstrained geometry in a new sublayer of the image's layer.
+
 ### Origin and axes
 `s.origin`, `s.x_axis` and `s.y_axis` are fixed and permanent. Use them like any point or line:
 `s.angle(s.x_axis, l, value=30)`, `s.distance(p, s.y_axis, value=5)`, `s.coincident(p, s.x_axis)`.

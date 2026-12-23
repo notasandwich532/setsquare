@@ -68,6 +68,7 @@ add_executable(app_tests
     app/test_threaded_paint.cpp
     app/test_tiled_fill.cpp
     app/test_tools.cpp
+    app/test_trace.cpp
     app/test_transform_tools.cpp
 )
 target_link_libraries(app_tests PRIVATE setsquare_lib Qt6::Test Qt6::Svg Catch2::Catch2)

@@ -112,8 +112,10 @@ public:
     core::Id fill(core::Vec2 at, const core::Color& color, const core::Gradient& gradient = {},
                   const core::Hatch& hatch = {});
     // Each of their areas so (the areas found once for them all: much quicker for many).
+    // skipMissing: a place in no closed area is passed over (its id kNoId), not an error.
     std::vector<core::Id> fill(const std::vector<core::Vec2>& places, const core::Color& color,
-                               const core::Gradient& gradient = {}, const core::Hatch& hatch = {});
+                               const core::Gradient& gradient = {}, const core::Hatch& hatch = {},
+                               bool skipMissing = false);
     // Fills (not in the sketch: say just removed, their areas since changed) made again, each
     // where its seed is, painted as it was. The new ones' ids, in order.
     std::vector<core::Id> refill(const std::vector<core::Fill>& fills);

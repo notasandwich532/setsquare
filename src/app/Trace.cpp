@@ -1,0 +1,1109 @@
+#include "Trace.h"
+
+#include "Editor.h"
+
+#include <core/Curves.h>
+
+#include <potrace/potracelib.h>
+
+#include <QByteArray>
+#include <QObject>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <memory>
+#include <numbers>
+
+namespace trace
+{
+using core::Vec2;
+
+namespace
+{
+// --- small vector helpers -------------------------------------------------------------------
+
+Vec2 add(Vec2 a, Vec2 b) { return {a.x + b.x, a.y + b.y}; }
+Vec2 sub(Vec2 a, Vec2 b) { return {a.x - b.x, a.y - b.y}; }
+Vec2 mul(Vec2 a, double k) { return {a.x * k, a.y * k}; }
+double dot(Vec2 a, Vec2 b) { return a.x * b.x + a.y * b.y; }
+double cross(Vec2 a, Vec2 b) { return a.x * b.y - a.y * b.x; }
+double len(Vec2 a) { return std::hypot(a.x, a.y); }
+double dist(Vec2 a, Vec2 b) { return len(sub(a, b)); }
+
+// Distance from p to the segment a-b.
+double toSegment(Vec2 p, Vec2 a, Vec2 b)
+{
+    const Vec2 d = sub(b, a);
+    const double l2 = dot(d, d);
+    const double t = l2 > 0 ? std::clamp(dot(sub(p, a), d) / l2, 0.0, 1.0) : 0.0;
+    return dist(p, add(a, mul(d, t)));
+}
+
+// --- the picture's pixels -------------------------------------------------------------------
+
+// The area's pixels as RGB (0..255; transparent ones onto white), smoothed if asked.
+struct Pixels
+{
+    int w = 0, h = 0;
+    std::vector<float> rgb;  // w * h * 3
+    float* at(int x, int y) { return &rgb[(static_cast<size_t>(y) * w + x) * 3]; }
+    const float* at(int x, int y) const { return &rgb[(static_cast<size_t>(y) * w + x) * 3]; }
+};
+
+Pixels pixelsOf(const QImage& picture, QRect area)
+{
+    Pixels p;
+    p.w = area.width();
+    p.h = area.height();
+    p.rgb.resize(static_cast<size_t>(p.w) * p.h * 3);
+    for (int y = 0; y < p.h; ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(picture.constScanLine(area.top() + y)) + area.left();
+        for (int x = 0; x < p.w; ++x) {
+            const QRgb c = line[x];
+            const float a = qAlpha(c) / 255.0f;
+            float* o = p.at(x, y);
+            o[0] = qRed(c) * a + 255.0f * (1 - a);
+            o[1] = qGreen(c) * a + 255.0f * (1 - a);
+            o[2] = qBlue(c) * a + 255.0f * (1 - a);
+        }
+    }
+    return p;
+}
+
+// A box blur along one direction (three of them, both ways: close to a Gaussian).
+void boxBlur(Pixels& p, int r, bool across)
+{
+    const int n = across ? p.w : p.h, lines = across ? p.h : p.w;
+    std::vector<float> run(static_cast<size_t>(n) * 3);
+    for (int l = 0; l < lines; ++l) {
+        auto px = [&](int i) { return across ? p.at(i, l) : p.at(l, i); };
+        double sum[3] = {0, 0, 0};
+        int count = 0;
+        for (int i = 0; i <= std::min(r, n - 1); ++i) {
+            for (int c = 0; c < 3; ++c) {
+                sum[c] += px(i)[c];
+            }
+            ++count;
+        }
+        for (int i = 0; i < n; ++i) {
+            for (int c = 0; c < 3; ++c) {
+                run[static_cast<size_t>(i) * 3 + c] = static_cast<float>(sum[c] / count);
+            }
+            const int out = i - r, in = i + r + 1;
+            if (out >= 0) {
+                for (int c = 0; c < 3; ++c) {
+                    sum[c] -= px(out)[c];
+                }
+                --count;
+            }
+            if (in < n) {
+                for (int c = 0; c < 3; ++c) {
+                    sum[c] += px(in)[c];
+                }
+                ++count;
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            for (int c = 0; c < 3; ++c) {
+                px(i)[c] = run[static_cast<size_t>(i) * 3 + c];
+            }
+        }
+    }
+}
+
+void blur(Pixels& p, double radius)
+{
+    const int r = static_cast<int>(std::lround(radius));
+    if (r < 1) {
+        return;
+    }
+    for (int pass = 0; pass < 3; ++pass) {
+        boxBlur(p, r, true);
+        boxBlur(p, r, false);
+    }
+}
+
+bool isPicked(const float* c, const Options& o)
+{
+    if (o.pick == Pick::Colour) {
+        const double dr = c[0] - o.colour.red(), dg = c[1] - o.colour.green(), db = c[2] - o.colour.blue();
+        return std::sqrt(dr * dr + dg * dg + db * db) <= o.closeness;
+    }
+    const double brightness = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    return o.pick == Pick::Dark ? brightness < o.threshold : brightness >= o.threshold;
+}
+
+QRect clipped(const QImage& picture, QRect area)
+{
+    return area.isEmpty() ? picture.rect() : area.intersected(picture.rect());
+}
+
+// --- outlines from Potrace ------------------------------------------------------------------
+
+// A piece of Potrace's outline, in the picture's pixels (y down): a straight line (p0 to p3) or a
+// cubic Bezier curve.
+struct Seg
+{
+    bool curve = false;
+    Vec2 p0, p1, p2, p3;
+    bool cornerStart = false;  // (p0 is one of Potrace's corners)
+    Vec2 at(double t) const
+    {
+        if (!curve) {
+            return add(p0, mul(sub(p3, p0), t));
+        }
+        const double u = 1 - t;
+        return add(add(mul(p0, u * u * u), mul(p1, 3 * u * u * t)), add(mul(p2, 3 * u * t * t), mul(p3, t * t * t)));
+    }
+};
+
+std::vector<Vec2> samples(const std::vector<Seg>& segs, size_t from, size_t to, int each = 8)
+{
+    std::vector<Vec2> out;
+    for (size_t i = from; i < to; ++i) {
+        const Seg& s = segs[i % segs.size()];
+        for (int k = (i == from ? 0 : 1); k <= each; ++k) {
+            out.push_back(s.at(static_cast<double>(k) / each));
+        }
+    }
+    return out;
+}
+
+// A circle through points, least squares (Kasa); false if they're (nearly) in line.
+bool fitCircle(const std::vector<Vec2>& pts, Vec2& c, double& r)
+{
+    const double n = static_cast<double>(pts.size());
+    if (pts.size() < 3) {
+        return false;
+    }
+    Vec2 m;
+    for (Vec2 p : pts) {
+        m = add(m, p);
+    }
+    m = mul(m, 1 / n);
+    double suu = 0, svv = 0, suv = 0, suuu = 0, svvv = 0, suvv = 0, svuu = 0;
+    for (Vec2 p : pts) {
+        const double u = p.x - m.x, v = p.y - m.y;
+        suu += u * u;
+        svv += v * v;
+        suv += u * v;
+        suuu += u * u * u;
+        svvv += v * v * v;
+        suvv += u * v * v;
+        svuu += v * u * u;
+    }
+    const double det = suu * svv - suv * suv;
+    if (std::abs(det) < 1e-12 * std::max(1.0, suu * svv)) {
+        return false;
+    }
+    const double bx = -(suuu + suvv), by = -(svvv + svuu);
+    const double d = (bx * svv - by * suv) / det, e = (suu * by - suv * bx) / det;
+    const double f = -(suu + svv) / n;
+    c = {m.x - d / 2, m.y - e / 2};
+    const double r2 = d * d / 4 + e * e / 4 - f;
+    if (!(r2 > 0)) {
+        return false;
+    }
+    r = std::sqrt(r2);
+    return true;
+}
+
+// How far round the points go about c (signed: the way they turn), and whether always the same way.
+double sweepAbout(const std::vector<Vec2>& pts, Vec2 c, bool& oneWay)
+{
+    double total = 0;
+    int sign = 0;
+    oneWay = true;
+    for (size_t i = 1; i < pts.size(); ++i) {
+        const double a0 = std::atan2(pts[i - 1].y - c.y, pts[i - 1].x - c.x);
+        const double a1 = std::atan2(pts[i].y - c.y, pts[i].x - c.x);
+        const double d = std::remainder(a1 - a0, 2 * std::numbers::pi);
+        if (std::abs(d) > 1e-9) {
+            const int s = d > 0 ? 1 : -1;
+            if (sign != 0 && s != sign) {
+                oneWay = false;
+            }
+            sign = s;
+        }
+        total += d;
+    }
+    return total;
+}
+
+// An arc through the first and last of pts (exactly) following them all within `tol`.
+struct ArcFit
+{
+    bool ok = false;
+    Vec2 center;
+    double radius = 0;
+    double sweep = 0;
+};
+
+ArcFit fitArc(const std::vector<Vec2>& pts, double tol, double maxRadius)
+{
+    ArcFit a;
+    Vec2 c;
+    double r = 0;
+    if (pts.size() < 3 || !fitCircle(pts, c, r) || r > maxRadius) {
+        return a;
+    }
+    // The centre moved onto the ends' perpendicular bisector: then both ends are on it exactly.
+    const Vec2 s = pts.front(), e = pts.back();
+    if (dist(s, e) > 1e-9) {
+        const Vec2 mid = mul(add(s, e), 0.5);
+        Vec2 n{-(e.y - s.y), e.x - s.x};
+        n = mul(n, 1 / len(n));
+        c = add(mid, mul(n, dot(sub(c, mid), n)));
+        r = dist(s, c);
+    }
+    double worst = 0;
+    for (Vec2 p : pts) {
+        worst = std::max(worst, std::abs(dist(p, c) - r));
+        if (worst > tol) {
+            return a;
+        }
+    }
+    bool oneWay = true;
+    const double sweep = sweepAbout(pts, c, oneWay);
+    if (!oneWay || std::abs(sweep) > 2 * std::numbers::pi + 1e-6) {
+        return a;
+    }
+    a.ok = true;
+    a.center = c;
+    a.radius = r;
+    a.sweep = sweep;
+    return a;
+}
+
+// A piece being made, in the picture's pixels: the outline's points it covers, in order.
+struct Draft
+{
+    Piece::Kind kind = Piece::Kind::Line;
+    std::vector<Vec2> pts;
+    Vec2 center;
+    double radius = 0;
+    std::vector<Vec2> through;  // a spline's points (its ends included; closed: not repeated)
+    bool closed = false;
+};
+
+// An outline as points close together (curves sampled, long lines too), and which of them are
+// Potrace's corners (sharp: nothing smooth runs through them).
+struct Ring
+{
+    std::vector<Vec2> pts;
+    std::vector<bool> corner;
+};
+
+Ring ringOf(const std::vector<Seg>& segs)
+{
+    Ring ring;
+    for (const Seg& s : segs) {
+        ring.pts.push_back(s.p0);
+        ring.corner.push_back(s.cornerStart);
+        const int n = s.curve ? 12 : std::clamp(static_cast<int>(dist(s.p0, s.p3)), 1, 64);
+        for (int k = 1; k < n; ++k) {
+            ring.pts.push_back(s.at(static_cast<double>(k) / n));
+            ring.corner.push_back(false);
+        }
+    }
+    return ring;
+}
+
+bool lineFits(const std::vector<Vec2>& p, size_t i, size_t j, double tol)
+{
+    if (dist(p[i], p[j]) < 1e-9) {
+        return false;
+    }
+    for (size_t k = i + 1; k < j; ++k) {
+        if (toSegment(p[k], p[i], p[j]) > tol) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The last j (from i on) that `fits(i, j)` still holds for: doubling, then halving back.
+template <typename F>
+size_t longest(size_t i, size_t last, size_t first, F&& fits)
+{
+    if (first > last) {
+        return i;
+    }
+    // (Not fitting at first needn't mean never: an arc can't be fitted through its first few
+    // points when they're in line, as where Potrace put a corner on a curve's start. Further on.)
+    size_t good = first;
+    while (!fits(i, good)) {
+        if (good == last || good - i >= 64) {
+            return i;
+        }
+        good = std::min(last, i + (good - i) * 2);
+    }
+    size_t step = 1;
+    while (good + step <= last && fits(i, good + step)) {
+        good += step;
+        step *= 2;
+    }
+    for (step /= 2; step > 0; step /= 2) {
+        if (good + step <= last && fits(i, good + step)) {
+            good += step;
+        }
+    }
+    return good;
+}
+
+// The points a fit spline needs to follow pts within tol (every k-th of them, as few as do).
+std::vector<Vec2> splineThrough(const std::vector<Vec2>& pts, double tol, bool closed)
+{
+    const size_t n = pts.size();
+    std::vector<Vec2> through;
+    for (size_t stride : {12u, 8u, 6u, 4u, 3u, 2u, 1u}) {
+        through.clear();
+        for (size_t k = 0; k < n; k += stride) {
+            through.push_back(pts[k]);
+        }
+        if (!closed && dist(through.back(), pts.back()) > 1e-12) {
+            through.push_back(pts.back());
+        }
+        if (through.size() < (closed ? 3u : 2u)) {
+            continue;
+        }
+        std::vector<Vec2> along;
+        for (const auto& b : core::curve::splineBeziers(through, core::SplineKind::Fit, closed)) {
+            for (int k = 0; k <= 16; ++k) {
+                along.push_back(b.at(k / 16.0));
+            }
+        }
+        double worst = 0;
+        for (Vec2 p : pts) {
+            double best = 1e300;
+            for (Vec2 q : along) {
+                best = std::min(best, dist(p, q));
+            }
+            worst = std::max(worst, best);
+            if (worst > tol) {
+                break;
+            }
+        }
+        if (worst <= tol) {
+            break;
+        }
+    }
+    return through;
+}
+
+// How well a line or arc follows points: the sum of the squared distances (infinite if it strays
+// past tol); an arc's shape in `arc`.
+double misfit(const std::vector<Vec2>& pts, Piece::Kind kind, double tol, double maxRadius, ArcFit* arc = nullptr)
+{
+    double sum = 0;
+    if (kind == Piece::Kind::Line) {
+        if (dist(pts.front(), pts.back()) < 1e-9) {
+            return 1e300;
+        }
+        for (Vec2 p : pts) {
+            const double d = toSegment(p, pts.front(), pts.back());
+            if (d > tol) {
+                return 1e300;
+            }
+            sum += d * d;
+        }
+        return sum;
+    }
+    const ArcFit f = fitArc(pts, tol, maxRadius);
+    if (!f.ok) {
+        return 1e300;
+    }
+    for (Vec2 p : pts) {
+        const double d = dist(p, f.center) - f.radius;
+        sum += d * d;
+    }
+    if (arc) {
+        *arc = f;
+    }
+    return sum;
+}
+
+// Each joint between a line and an arc (or two arcs) moved to where the two follow the points
+// best together: greedy, a line runs on into a curve as far as the tolerance lets it, leaving
+// the arc short (and the wrong size); the best joint is where it meets the curve.
+void refine(std::vector<Draft>& pieces, double tol, double maxRadius)
+{
+    for (size_t k = 0; k + 1 < pieces.size(); ++k) {
+        Draft& a = pieces[k];
+        Draft& b = pieces[k + 1];
+        if (a.kind == Piece::Kind::Spline || b.kind == Piece::Kind::Spline || (a.kind == Piece::Kind::Line && b.kind == Piece::Kind::Line)) {
+            continue;
+        }
+        std::vector<Vec2> all = a.pts;
+        all.insert(all.end(), b.pts.begin() + 1, b.pts.end());
+        const size_t now = a.pts.size() - 1;
+        const size_t lo = now > a.pts.size() / 2 ? std::max<size_t>(2, now - a.pts.size() / 2) : 2;
+        const size_t hi = std::min(all.size() - 3, now + (b.pts.size() - 1) / 2);
+        double best = misfit(a.pts, a.kind, tol, maxRadius) + misfit(b.pts, b.kind, tol, maxRadius);
+        size_t at = now;
+        for (size_t j = lo; j <= hi; ++j) {
+            const std::vector<Vec2> first(all.begin(), all.begin() + j + 1), second(all.begin() + j, all.end());
+            const double m = misfit(first, a.kind, tol, maxRadius) + misfit(second, b.kind, tol, maxRadius);
+            if (m < best) {
+                best = m;
+                at = j;
+            }
+        }
+        if (at != now) {
+            a.pts.assign(all.begin(), all.begin() + at + 1);
+            b.pts.assign(all.begin() + at, all.end());
+        }
+        for (Draft* d : {&a, &b}) {
+            ArcFit f;
+            if (d->kind == Piece::Kind::Arc && misfit(d->pts, d->kind, tol, maxRadius, &f) < 1e300) {
+                d->center = f.center;
+                d->radius = f.radius;
+            }
+        }
+    }
+}
+
+// Short lines and arcs taken in by the piece beside them, where that can follow them too: what a
+// greedy line left of a curve it ran into (a stub before the arc that is the rest of it).
+void absorb(std::vector<Draft>& pieces, double tol, double maxRadius)
+{
+    const double stub = std::max(10.0 * tol, 6.0);
+    bool changed = true;
+    while (changed && pieces.size() > 1) {
+        changed = false;
+        for (size_t k = 0; k < pieces.size(); ++k) {
+            Draft& d = pieces[k];
+            if (d.kind == Piece::Kind::Spline || dist(d.pts.front(), d.pts.back()) >= stub) {
+                continue;
+            }
+            for (const bool next : {true, false}) {
+                if ((next && k + 1 >= pieces.size()) || (!next && k == 0)) {
+                    continue;
+                }
+                Draft& o = pieces[next ? k + 1 : k - 1];
+                if (o.kind == Piece::Kind::Spline) {
+                    continue;
+                }
+                std::vector<Vec2> both = next ? d.pts : o.pts;
+                const std::vector<Vec2>& after = next ? o.pts : d.pts;
+                both.insert(both.end(), after.begin() + 1, after.end());
+                ArcFit f;
+                if (misfit(both, o.kind, tol, maxRadius, &f) < 1e300) {
+                    o.pts = std::move(both);
+                    if (o.kind == Piece::Kind::Arc) {
+                        o.center = f.center;
+                        o.radius = f.radius;
+                    }
+                    pieces.erase(pieces.begin() + static_cast<std::ptrdiff_t>(k));
+                    changed = true;
+                    break;
+                }
+            }
+            if (changed) {
+                break;
+            }
+        }
+    }
+}
+
+// An open run of points (between corners): lines and arcs, each as long as it'll go, splines
+// where neither goes far.
+std::vector<Draft> segment(const std::vector<Vec2>& p, double tol, double maxRadius)
+{
+    std::vector<Draft> out;
+    const size_t last = p.size() - 1;
+    std::vector<double> along(p.size(), 0.0);
+    for (size_t k = 1; k < p.size(); ++k) {
+        along[k] = along[k - 1] + dist(p[k - 1], p[k]);
+    }
+    const double shortest = std::max(3.0 * tol, 3.0);  // (shorter: a spline's)
+    auto range = [&](size_t a, size_t b) { return std::vector<Vec2>(p.begin() + a, p.begin() + b + 1); };
+    size_t loose = SIZE_MAX;  // (where points no line or arc took begin)
+    auto flush = [&](size_t upto) {
+        if (loose != SIZE_MAX && upto > loose) {
+            Draft d;
+            d.kind = Piece::Kind::Spline;
+            d.pts = range(loose, upto);
+            d.through = splineThrough(d.pts, tol, false);
+            out.push_back(std::move(d));
+        }
+        loose = SIZE_MAX;
+    };
+    size_t i = 0;
+    while (i < last) {
+        const size_t jl = longest(i, last, i + 1, [&](size_t a, size_t b) { return lineFits(p, a, b, tol); });
+        ArcFit arc;
+        const size_t ja = longest(i, last, i + 3, [&](size_t a, size_t b) {
+            const ArcFit f = fitArc(range(a, b), tol, maxRadius);
+            if (f.ok) {
+                arc = f;  // (the last that fit is the longest: kept below)
+            }
+            return f.ok;
+        });
+        if (ja > i) {
+            arc = fitArc(range(i, ja), tol, maxRadius);
+        }
+        const double lineLength = along[jl] - along[i];
+        const double arcLength = ja > i && arc.ok && std::abs(arc.sweep) >= 0.15 ? along[ja] - along[i] : 0.0;
+        const bool useArc = arcLength > 1.15 * lineLength;  // (a line when about as long: simpler)
+        const double length = useArc ? arcLength : lineLength;
+        if (length < shortest && !(i == 0 && (useArc ? ja : jl) == last)) {
+            if (loose == SIZE_MAX) {
+                loose = i;
+            }
+            ++i;
+            continue;
+        }
+        flush(i);
+        Draft d;
+        if (useArc) {
+            d.kind = Piece::Kind::Arc;
+            d.pts = range(i, ja);
+            d.center = arc.center;
+            d.radius = arc.radius;
+            i = ja;
+        }
+        else {
+            d.kind = Piece::Kind::Line;
+            d.pts = range(i, jl);
+            i = jl;
+        }
+        out.push_back(std::move(d));
+    }
+    flush(last);
+    absorb(out, tol, maxRadius);
+    refine(out, tol, maxRadius);
+    return out;
+}
+
+// An outline's pieces, from Potrace's segments.
+std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double maxRadius)
+{
+    const double tol = std::max(0.05, o.tolerance);
+    std::vector<Draft> out;
+    const Ring ring = ringOf(segs);
+    const size_t n = ring.pts.size();
+    if (n < 3) {
+        return out;
+    }
+    std::vector<size_t> corners;
+    for (size_t k = 0; k < n; ++k) {
+        if (ring.corner[k]) {
+            corners.push_back(k);
+        }
+    }
+    auto run = [&](size_t from, size_t count) {  // (count + 1 points from `from`, round the ring)
+        std::vector<Vec2> pts;
+        for (size_t k = 0; k <= count; ++k) {
+            pts.push_back(ring.pts[(from + k) % n]);
+        }
+        return pts;
+    };
+    auto closedSpline = [&] {
+        Draft d;
+        d.kind = Piece::Kind::Spline;
+        d.closed = true;
+        d.pts = ring.pts;
+        d.through = splineThrough(ring.pts, tol, true);
+        return d;
+    };
+
+    if (!o.simple) {
+        // Lines where Potrace made corners (straight between them); the rest splines.
+        if (corners.empty()) {
+            out.push_back(closedSpline());
+            return out;
+        }
+        for (size_t c = 0; c < corners.size(); ++c) {
+            const size_t from = corners[c], to = corners[(c + 1) % corners.size()];
+            const size_t count = (to + n - from - 1) % n + 1;
+            Draft d;
+            d.pts = run(from, count);
+            if (lineFits(d.pts, 0, d.pts.size() - 1, 0.01)) {
+                d.kind = Piece::Kind::Line;
+            }
+            else {
+                d.kind = Piece::Kind::Spline;
+                d.through = splineThrough(d.pts, tol, false);
+            }
+            out.push_back(std::move(d));
+        }
+        return out;
+    }
+
+    if (corners.empty()) {
+        // Round all the way: a circle, if one follows it.
+        Vec2 c;
+        double r = 0;
+        if (fitCircle(ring.pts, c, r) && r <= maxRadius) {
+            double worst = 0;
+            for (Vec2 p : ring.pts) {
+                worst = std::max(worst, std::abs(dist(p, c) - r));
+            }
+            if (worst <= tol) {
+                Draft d;
+                d.kind = Piece::Kind::Circle;
+                d.center = c;
+                d.radius = r;
+                d.pts = ring.pts;
+                out.push_back(std::move(d));
+                return out;
+            }
+        }
+        // Else round from where a first go found a joint (so none is cut across the start).
+        std::vector<Draft> first = segment(run(0, n), tol, maxRadius);
+        if (first.size() == 1 && first[0].kind == Piece::Kind::Spline) {
+            out.push_back(closedSpline());
+            return out;
+        }
+        // (The first piece may be one cut by the start; the joint after the second is a real one.)
+        size_t start = 0;
+        const Vec2 end = first[first.size() >= 3 ? 1 : 0].pts.back();
+        for (size_t k = 0; k < n; ++k) {
+            if (dist(ring.pts[k], end) < 1e-12) {
+                start = k;
+                break;
+            }
+        }
+        out = segment(run(start, n), tol, maxRadius);
+        // The last piece and the first, if one line or arc follows both: one (round the start).
+        if (out.size() > 2 && out.front().kind == out.back().kind && out.front().kind != Piece::Kind::Spline) {
+            std::vector<Vec2> both = out.back().pts;
+            both.insert(both.end(), out.front().pts.begin() + 1, out.front().pts.end());
+            ArcFit f;
+            if (misfit(both, out.front().kind, tol, maxRadius, &f) < 1e300) {
+                out.front().pts = std::move(both);
+                if (out.front().kind == Piece::Kind::Arc) {
+                    out.front().center = f.center;
+                    out.front().radius = f.radius;
+                }
+                out.pop_back();
+            }
+        }
+        return out;
+    }
+    for (size_t c = 0; c < corners.size(); ++c) {
+        const size_t from = corners[c], to = corners[(c + 1) % corners.size()];
+        const size_t count = (to + n - from - 1) % n + 1;
+        for (Draft& d : segment(run(from, count), tol, maxRadius)) {
+            out.push_back(std::move(d));
+        }
+    }
+    // Potrace's corners aren't all real (a pixel's step on a straight edge can make one): stubs
+    // beside one taken in by the piece across it, and pieces either side of one that a single line
+    // or arc follows made one (round the start too).
+    absorb(out, tol, maxRadius);
+    bool merged = true;
+    while (merged && out.size() > 1) {
+        merged = false;
+        for (size_t k = 0; k < out.size() && out.size() > 1; ++k) {
+            Draft& a = out[k];
+            Draft& b = out[(k + 1) % out.size()];
+            if (a.kind != b.kind || a.kind == Piece::Kind::Spline) {
+                continue;
+            }
+            std::vector<Vec2> both = a.pts;
+            both.insert(both.end(), b.pts.begin() + 1, b.pts.end());
+            ArcFit f;
+            if (misfit(both, a.kind, tol, maxRadius, &f) < 1e300) {
+                a.pts = std::move(both);
+                if (a.kind == Piece::Kind::Arc) {
+                    a.center = f.center;
+                    a.radius = f.radius;
+                }
+                out.erase(out.begin() + static_cast<std::ptrdiff_t>((k + 1) % out.size()));
+                merged = true;
+                break;
+            }
+        }
+    }
+    // The joints across corners too (between the runs), and round the start.
+    if (out.size() > 1) {
+        refine(out, tol, maxRadius);
+        std::rotate(out.begin(), out.end() - 1, out.end());  // (the last and first side by side)
+        std::vector<Draft> pair{out[0], out[1]};
+        refine(pair, tol, maxRadius);
+        out[0] = pair[0];
+        out[1] = pair[1];
+    }
+    return out;
+}
+
+// A point inside the area (outer) not in its holes: the middle of the widest stretch across.
+bool inside(const std::vector<Vec2>& outer, const std::vector<std::vector<Vec2>>& holes, Vec2& at)
+{
+    double y0 = 1e300, y1 = -1e300;
+    for (Vec2 p : outer) {
+        y0 = std::min(y0, p.y);
+        y1 = std::max(y1, p.y);
+    }
+    double widest = 0;
+    for (int k = 1; k < 16; ++k) {
+        const double y = y0 + (y1 - y0) * k / 16.0 + 1e-7;
+        std::vector<double> xs;
+        auto crossings = [&](const std::vector<Vec2>& poly) {
+            for (size_t i = 0; i < poly.size(); ++i) {
+                const Vec2 a = poly[i], b = poly[(i + 1) % poly.size()];
+                if ((a.y <= y) != (b.y <= y)) {
+                    xs.push_back(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
+                }
+            }
+        };
+        crossings(outer);
+        for (const auto& h : holes) {
+            crossings(h);
+        }
+        std::ranges::sort(xs);
+        for (size_t i = 0; i + 1 < xs.size(); i += 2) {
+            if (xs[i + 1] - xs[i] > widest) {
+                widest = xs[i + 1] - xs[i];
+                at = {(xs[i] + xs[i + 1]) / 2, y};
+            }
+        }
+    }
+    return widest > 0;
+}
+
+std::vector<Seg> segsOf(const potrace_curve_t& curve, auto&& toPixels)
+{
+    std::vector<Seg> segs;
+    const int n = curve.n;
+    Vec2 at = toPixels(curve.c[n - 1][2]);
+    for (int i = 0; i < n; ++i) {
+        const Vec2 end = toPixels(curve.c[i][2]);
+        if (curve.tag[i] == POTRACE_CORNER) {
+            const Vec2 corner = toPixels(curve.c[i][1]);
+            segs.push_back({false, at, at, corner, corner, false});
+            segs.push_back({false, corner, corner, end, end, true});
+        }
+        else {
+            segs.push_back({true, at, toPixels(curve.c[i][0]), toPixels(curve.c[i][1]), end, false});
+        }
+        at = end;
+    }
+    // (Lines of no length left out: a corner one started at is where the next starts.)
+    std::vector<Seg> kept;
+    bool carried = false;
+    for (Seg s : segs) {
+        if (!s.curve && dist(s.p0, s.p3) < 1e-9) {
+            carried = carried || s.cornerStart;
+            continue;
+        }
+        s.cornerStart = s.cornerStart || carried;
+        carried = false;
+        kept.push_back(s);
+    }
+    if (carried && !kept.empty()) {
+        kept.front().cornerStart = true;
+    }
+    segs = std::move(kept);
+    return segs;
+}
+
+std::vector<Vec2> polygonOf(const std::vector<Seg>& segs)
+{
+    std::vector<Vec2> pts = samples(segs, 0, segs.size(), 6);
+    if (!pts.empty()) {
+        pts.pop_back();  // (back at the start)
+    }
+    return pts;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------------------------
+
+QImage decode(const core::Image& image)
+{
+    if (!image.data) {
+        return {};
+    }
+    const QByteArray bytes = QByteArray::fromRawData(image.data->data(), static_cast<qsizetype>(image.data->size()));
+    QImage picture = QImage::fromData(bytes);
+    return picture.isNull() ? picture : picture.convertToFormat(QImage::Format_ARGB32);
+}
+
+Vec2 toDrawing(const core::Image& image, const QImage& picture, double px, double py)
+{
+    const double fx = px / picture.width(), fy = py / picture.height();
+    const double u = image.flipH ? 1 - fx : fx;
+    const double v = image.flipV ? fy : 1 - fy;
+    const core::Point p = image.at(u, v);
+    return {p.x, p.y};
+}
+
+namespace
+{
+Vec2 toPicture(const core::Image& image, const QImage& picture, Vec2 at)
+{
+    const core::Point f = image.fractions({at.x, at.y});
+    const double fx = image.flipH ? 1 - f.x : f.x;
+    const double fy = image.flipV ? f.y : 1 - f.y;
+    return {fx * picture.width(), fy * picture.height()};
+}
+}  // namespace
+
+QRect areaOf(const core::Image& image, const QImage& picture, Vec2 a, Vec2 b)
+{
+    const Vec2 pa = toPicture(image, picture, a), pb = toPicture(image, picture, b);
+    const int x0 = static_cast<int>(std::floor(std::min(pa.x, pb.x))), x1 = static_cast<int>(std::ceil(std::max(pa.x, pb.x)));
+    const int y0 = static_cast<int>(std::floor(std::min(pa.y, pb.y))), y1 = static_cast<int>(std::ceil(std::max(pa.y, pb.y)));
+    return QRect(QPoint(x0, y0), QPoint(x1 - 1, y1 - 1)).intersected(picture.rect());
+}
+
+QColor colourAt(const core::Image& image, const QImage& picture, Vec2 at)
+{
+    const Vec2 p = toPicture(image, picture, at);
+    const int x = static_cast<int>(std::floor(p.x)), y = static_cast<int>(std::floor(p.y));
+    if (picture.isNull() || x < 0 || y < 0 || x >= picture.width() || y >= picture.height()) {
+        return {};
+    }
+    return QColor::fromRgb(picture.pixel(x, y)).toRgb();
+}
+
+QImage picked(const QImage& picture, QRect area, const Options& options)
+{
+    area = clipped(picture, area);
+    if (area.isEmpty()) {
+        return {};
+    }
+    Pixels p = pixelsOf(picture, area);
+    blur(p, options.blur);
+    QImage mask(p.w, p.h, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < p.h; ++y) {
+        QRgb* line = reinterpret_cast<QRgb*>(mask.scanLine(y));
+        for (int x = 0; x < p.w; ++x) {
+            line[x] = isPicked(p.at(x, y), options) ? qRgba(255, 255, 255, 255) : qRgba(0, 0, 0, 0);
+        }
+    }
+    return mask;
+}
+
+Result trace(const core::Image& image, const QImage& picture, QRect area, const Options& options)
+{
+    Result result;
+    area = clipped(picture, area);
+    result.area = area;
+    if (picture.isNull() || area.isEmpty()) {
+        return result;
+    }
+    // The pixels picked, as Potrace's bitmap (its rows from the bottom up).
+    Pixels px = pixelsOf(picture, area);
+    const Pixels original = px;
+    blur(px, options.blur);
+    const int w = px.w, h = px.h;
+    constexpr int bits = 8 * sizeof(potrace_word);
+    const int dy = (w + bits - 1) / bits;
+    std::vector<potrace_word> map(static_cast<size_t>(dy) * h, 0);
+    double sum[3] = {0, 0, 0};
+    for (int y = 0; y < h; ++y) {
+        potrace_word* row = &map[static_cast<size_t>(h - 1 - y) * dy];
+        for (int x = 0; x < w; ++x) {
+            if (isPicked(px.at(x, y), options)) {
+                row[x / bits] |= potrace_word(1) << (bits - 1 - x % bits);
+                const float* c = original.at(x, y);
+                for (int k = 0; k < 3; ++k) {
+                    sum[k] += c[k];
+                }
+                ++result.picked;
+            }
+        }
+    }
+    if (result.picked > 0) {
+        result.colour = QColor(static_cast<int>(sum[0] / result.picked), static_cast<int>(sum[1] / result.picked),
+                               static_cast<int>(sum[2] / result.picked));
+    }
+    potrace_bitmap_t bitmap{w, h, dy, map.data()};
+    std::unique_ptr<potrace_param_t, decltype(&potrace_param_free)> param(potrace_param_default(), &potrace_param_free);
+    if (!param) {
+        return result;
+    }
+    param->turdsize = std::max(0, options.despeckle);
+    param->alphamax = std::clamp(options.smoothness, 0.0, 1.3334);
+    param->opticurve = 1;
+    param->opttolerance = 0.2;
+    std::unique_ptr<potrace_state_t, decltype(&potrace_state_free)> state(potrace_trace(param.get(), &bitmap), &potrace_state_free);
+    if (!state || state->status != POTRACE_STATUS_OK) {
+        return result;
+    }
+
+    // Potrace's coordinates (from the area's bottom-left, y up) to the picture's pixels (y down).
+    auto toPixels = [&](const potrace_dpoint_t& p) { return Vec2{area.left() + p.x, area.top() + (h - p.y)}; };
+    const double perPixel = image.width / picture.width();  // (mm)
+    auto world = [&](Vec2 p) { return toDrawing(image, picture, p.x, p.y); };
+    const double maxRadius = 2.0 * std::hypot(w, h);
+
+    for (potrace_path_t* path = state->plist; path; path = path->next) {
+        const std::vector<Seg> segs = segsOf(path->curve, toPixels);
+        if (segs.empty()) {
+            continue;
+        }
+        Outline outline;
+        outline.hole = path->sign == '-';
+        for (const Draft& d : fit(segs, options, maxRadius)) {
+            Piece piece;
+            piece.kind = d.kind;
+            const Vec2 s = d.pts.front(), e = d.pts.back();
+            switch (d.kind) {
+                case Piece::Kind::Line:
+                    piece.points = {world(s), world(e)};
+                    ++result.lines;
+                    break;
+                case Piece::Kind::Circle:
+                    piece.center = world(d.center);
+                    piece.radius = d.radius * perPixel;
+                    ++result.circles;
+                    break;
+                case Piece::Kind::Arc: {
+                    piece.center = world(d.center);
+                    piece.radius = d.radius * perPixel;
+                    piece.points = {world(s), world(e)};
+                    // Counter-clockwise on the drawing from the outline's start of it to its end, or
+                    // the other way (the picture's y is down, and the image may be mirrored).
+                    const Vec2 mid = world(d.pts[d.pts.size() / 2]);
+                    const double a0 = std::atan2(piece.points[0].y - piece.center.y, piece.points[0].x - piece.center.x);
+                    const double a1 = std::atan2(piece.points[1].y - piece.center.y, piece.points[1].x - piece.center.x);
+                    const double am = std::atan2(mid.y - piece.center.y, mid.x - piece.center.x);
+                    const double twoPi = 2 * std::numbers::pi;
+                    auto ccw = [&](double from, double to) { return std::fmod(std::fmod(to - from, twoPi) + twoPi, twoPi); };
+                    piece.reversed = ccw(a0, am) > ccw(a0, a1);
+                    ++result.arcs;
+                    break;
+                }
+                case Piece::Kind::Spline:
+                    for (Vec2 p : d.through) {
+                        piece.points.push_back(world(p));
+                    }
+                    piece.closed = d.closed;
+                    ++result.splines;
+                    break;
+            }
+            outline.pieces.push_back(std::move(piece));
+        }
+        result.outlines.push_back(std::move(outline));
+
+        // An area (not a hole): a point inside it, clear of its holes, to fill it from.
+        if (path->sign == '+') {
+            std::vector<std::vector<Vec2>> holes;
+            for (potrace_path_t* child = path->childlist; child; child = child->sibling) {
+                holes.push_back(polygonOf(segsOf(child->curve, toPixels)));
+            }
+            Vec2 at;
+            if (inside(polygonOf(segs), holes, at)) {
+                result.insides.push_back(world(at));
+            }
+        }
+    }
+    return result;
+}
+
+std::vector<std::vector<Vec2>> polylines(const Result& result)
+{
+    std::vector<std::vector<Vec2>> out;
+    const double twoPi = 2 * std::numbers::pi;
+    for (const Outline& o : result.outlines) {
+        std::vector<Vec2> line;
+        for (const Piece& p : o.pieces) {
+            switch (p.kind) {
+                case Piece::Kind::Line:
+                    line.push_back(p.points[0]);
+                    line.push_back(p.points[1]);
+                    break;
+                case Piece::Kind::Circle:
+                    for (int k = 0; k <= 48; ++k) {
+                        line.push_back({p.center.x + p.radius * std::cos(twoPi * k / 48), p.center.y + p.radius * std::sin(twoPi * k / 48)});
+                    }
+                    break;
+                case Piece::Kind::Arc: {
+                    const Vec2 a = p.reversed ? p.points[1] : p.points[0], b = p.reversed ? p.points[0] : p.points[1];
+                    const double a0 = std::atan2(a.y - p.center.y, a.x - p.center.x);
+                    double sweep = std::atan2(b.y - p.center.y, b.x - p.center.x) - a0;
+                    while (sweep <= 0) {
+                        sweep += twoPi;
+                    }
+                    std::vector<Vec2> arc;
+                    for (int k = 0; k <= 24; ++k) {
+                        const double t = a0 + sweep * k / 24;
+                        arc.push_back({p.center.x + p.radius * std::cos(t), p.center.y + p.radius * std::sin(t)});
+                    }
+                    if (p.reversed) {
+                        std::ranges::reverse(arc);
+                    }
+                    line.insert(line.end(), arc.begin(), arc.end());
+                    break;
+                }
+                case Piece::Kind::Spline:
+                    for (const auto& b : core::curve::splineBeziers(p.points, core::SplineKind::Fit, p.closed)) {
+                        for (int k = 0; k <= 8; ++k) {
+                            line.push_back(b.at(k / 8.0));
+                        }
+                    }
+                    break;
+            }
+        }
+        if (!line.empty()) {
+            out.push_back(std::move(line));
+        }
+    }
+    return out;
+}
+
+core::Id add(Editor& ed, const Result& result, const QColor& fill)
+{
+    const core::Id sublayer = ed.addSublayer(Editor::uniqueSublayerName(ed.sketch(), QObject::tr("Trace")));
+    for (const Outline& o : result.outlines) {
+        if (o.pieces.size() == 1 && o.pieces[0].kind == Piece::Kind::Circle) {
+            const Piece& p = o.pieces[0];
+            ed.circle(ed.point(p.center.x, p.center.y), p.radius);
+            continue;
+        }
+        if (o.pieces.size() == 1 && o.pieces[0].kind == Piece::Kind::Spline && o.pieces[0].closed) {
+            std::vector<core::Id> ids;
+            for (Vec2 v : o.pieces[0].points) {
+                ids.push_back(ed.point(v.x, v.y));
+            }
+            if (ids.size() >= 3) {
+                ed.spline(ids, core::SplineKind::Fit, true);
+            }
+            continue;
+        }
+        // Each piece from its joint with the one before to its joint with the next (shared points).
+        const size_t n = o.pieces.size();
+        std::vector<core::Id> joint(n);
+        for (size_t i = 0; i < n; ++i) {
+            const Vec2 v = o.pieces[i].points.front();
+            joint[i] = ed.point(v.x, v.y);
+        }
+        for (size_t i = 0; i < n; ++i) {
+            const Piece& p = o.pieces[i];
+            const core::Id a = joint[i], b = joint[(i + 1) % n];
+            switch (p.kind) {
+                case Piece::Kind::Line: ed.line(a, b); break;
+                case Piece::Kind::Arc: {
+                    const core::Id c = ed.point(p.center.x, p.center.y);
+                    p.reversed ? ed.arc(c, b, a) : ed.arc(c, a, b);
+                    break;
+                }
+                case Piece::Kind::Spline: {
+                    std::vector<core::Id> ids{a};
+                    for (size_t k = 1; k + 1 < p.points.size(); ++k) {
+                        ids.push_back(ed.point(p.points[k].x, p.points[k].y));
+                    }
+                    ids.push_back(b);
+                    ed.spline(ids, core::SplineKind::Fit, false);
+                    break;
+                }
+                case Piece::Kind::Circle: break;  // (only ever the whole outline)
+            }
+        }
+    }
+    if (fill.isValid() && !result.insides.empty()) {
+        ed.fill(result.insides, core::Color{static_cast<std::uint8_t>(fill.red()), static_cast<std::uint8_t>(fill.green()),
+                                            static_cast<std::uint8_t>(fill.blue()), 255},
+                {}, {}, true);
+    }
+    return sublayer;
+}
+
+}  // namespace trace

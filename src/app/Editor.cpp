@@ -1479,7 +1479,7 @@ Id Editor::fill(core::Vec2 at, const core::Color& givenColor, const core::Gradie
 }
 
 std::vector<Id> Editor::fill(const std::vector<core::Vec2>& places, const core::Color& givenColor,
-                             const core::Gradient& givenGradient, const core::Hatch& hatch)
+                             const core::Gradient& givenGradient, const core::Hatch& hatch, bool skipMissing)
 {
     if (hatch.active() && !(hatch.scale > 0)) {
         throw core::SketchError("a hatch's scale must be more than 0");
@@ -1499,6 +1499,10 @@ std::vector<Id> Editor::fill(const std::vector<core::Vec2>& places, const core::
     }
     std::vector<Id> ids;
     for (const core::Vec2 at : places) {
+        if (skipMissing && !arrangement.regionAt(at)) {
+            ids.push_back(core::kNoId);
+            continue;
+        }
         ids.push_back(fillArea(arrangement, filled, at, color, gradient, hatch));
     }
     return ids;

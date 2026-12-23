@@ -1164,6 +1164,20 @@ def icon_image():
     return finish("image")
 
 
+def icon_trace():
+    """The picture of Image, its mountain and sun traced: blue outlines, not filled."""
+    start()
+    r = stroke(s.rectangle((2.5, 4.5), (21.5, 19.5)), GREY, width=2)
+    pin(r[0].p1, 2.5, 4.5)
+    s.distance(r[0], value=19)
+    s.distance(r[1], value=15)
+    polygon_through([(5.5, 7.5), (11, 14.5), (16.5, 7.5)], BLUE, width=1.5)
+    sun = stroke(s.circle((16.5, 15), 1.8), BLUE, width=1.5)
+    pin(sun.center, 16.5, 15)
+    s.radius(sun, value=1.8)
+    return finish("trace")
+
+
 def icon_folder():
     """A folder: its body, a tab on its back, filled grey."""
     start()
@@ -1276,7 +1290,7 @@ ICONS.update({
               icon_slot_overall, icon_slot_center_point, icon_arc_slot, icon_arc_slot_3point, icon_trim,
               icon_trim_construction, icon_extend, icon_break, icon_fillet, icon_chamfer_equal, icon_chamfer_2distances,
               icon_chamfer_angle, icon_move, icon_scale, icon_mirror, icon_rectangular_pattern, icon_circular_pattern,
-              icon_offset, icon_divide, icon_stroke_brush, icon_fill, icon_gradient, icon_hatch, icon_reset_fill, icon_image, icon_folder, icon_eyedropper, icon_presentation, icon_measure, icon_annotate]
+              icon_offset, icon_divide, icon_stroke_brush, icon_fill, icon_gradient, icon_hatch, icon_reset_fill, icon_image, icon_trace, icon_folder, icon_eyedropper, icon_presentation, icon_measure, icon_annotate]
 })
 
 wanted = sys.argv[1:] or list(ICONS)

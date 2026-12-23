@@ -1,0 +1,53 @@
+# s.trace: a reference image traced into geometry (lines, arcs, circles where they fit), in a new
+# sublayer, unconstrained; part of it by area; by colour.
+import os, struct, tempfile, zlib
+
+
+def png(path, w, h, pixel):
+    """A PNG of w x h, each pixel's (r, g, b) from pixel(x, y)."""
+    rows = b"".join(b"\0" + bytes(c for x in range(w) for c in pixel(x, y)) for y in range(h))
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+# 120 x 80: a black square (10..50, 20..60), a blue disc (centre (85, 40), radius 20) on white.
+def pixel(x, y):
+    if 10 <= x < 50 and 20 <= y < 60:
+        return (0, 0, 0)
+    if (x + 0.5 - 85) ** 2 + (y + 0.5 - 40) ** 2 <= 20 ** 2:
+        return (30, 60, 220)
+    return (255, 255, 255)
+
+
+path = os.path.join(tempfile.mkdtemp(), "shapes.png")
+png(path, 120, 80, pixel)
+im = s.image(path, at=(0, 0), width=12)  # (0.1 mm a pixel)
+
+# Dark: the square only (the blue's brightness is over the threshold), four lines, filled.
+r = s.trace(im, pick="dark", threshold=60)
+assert (r["lines"], r["arcs"], r["circles"], r["splines"]) == (4, 0, 0, 0), r
+assert r["sublayer"] == "Trace" and s.sublayer.name == "Trace", r
+lines = [l for l in s.lines if l.sublayer.name == "Trace"]
+assert len(lines) == 4
+xs = sorted({round(p.x, 6) for l in lines for p in (l.p1, l.p2)})
+ys = sorted({round(p.y, 6) for l in lines for p in (l.p1, l.p2)})
+assert xs == [-5.0, -1.0] and ys == [-2.0, 2.0], (xs, ys)  # (pixel edges at 0.1 mm)
+assert len(s.fills) == 1 and s.fills[0].color.lower() == "#000000", s.fills
+assert s.solve().ok and not s.constraints
+
+# By colour, only the right half: the disc, a circle.
+r = s.trace(im, pick="color", color="#1e3cdc", closeness=40, area=((0.5, 4), (6, -4)), fill=False)
+assert (r["circles"], r["lines"], r["arcs"], r["splines"]) == (1, 0, 0, 0), r
+c = s.circles[-1]
+assert abs(c.center.x - 2.5) < 0.05 and abs(c.center.y) < 0.05 and abs(c.radius - 2) < 0.1, (c.center.pos, c.radius)
+assert r["sublayer"] == "Trace 2", r
+
+try:
+    s.trace(im, area=((100, 100), (110, 110)))
+    raise AssertionError("an area off the image was taken")
+except ValueError:
+    pass
+print("ok")

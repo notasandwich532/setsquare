@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(setsquare VERSION 0.7.0 LANGUAGES CXX)
+project(setsquare VERSION 0.7.0 LANGUAGES C CXX)  # (C: Potrace)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,6 +34,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Svg)
 qt_standard_project_setup()
 
 add_subdirectory(third_party/planegcs)
+add_subdirectory(third_party/potrace)
 add_subdirectory(src)
 
 if(SETSQUARE_BUILD_TESTS)

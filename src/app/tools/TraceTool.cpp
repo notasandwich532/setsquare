@@ -1,0 +1,427 @@
+#include "TraceTool.h"
+
+#include "../Document.h"
+#include "../SketchView.h"
+
+#include <QCheckBox>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFileInfo>
+#include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QSpinBox>
+#include <QTimer>
+#include <QToolButton>
+
+#include <cmath>
+
+using core::Id;
+using core::kNoId;
+
+namespace
+{
+const QColor kAccent(0x4d, 0xa3, 0xff);
+const QColor kPreview(0xff, 0x6d, 0x3d);
+
+QIcon swatch(const QColor& c)
+{
+    QPixmap p(16, 16);
+    p.fill(c.isValid() ? c : Qt::transparent);
+    return QIcon(p);
+}
+}  // namespace
+
+TraceTool::TraceTool(SketchView& view)
+    : Tool(view)
+{}
+
+TraceTool::~TraceTool()
+{
+    if (m_panel) {
+        QObject::disconnect(&doc(), nullptr, m_panel, nullptr);
+        for (QObject* child : m_panel->findChildren<QObject*>()) {
+            child->disconnect(m_panel);
+        }
+        m_panel->disconnect();
+        m_panel->hide();
+        m_panel->deleteLater();
+    }
+}
+
+QString TraceTool::hint() const
+{
+    if (m_image == kNoId) {
+        return QObject::tr("Trace Image: click an image (File > Insert Image to add one)");
+    }
+    if (m_pick && m_pick->currentIndex() == 2) {
+        return QObject::tr("Trace Image: click the image to pick the colour to trace; drag a box on it to trace only "
+                           "that part. Enter: make it");
+    }
+    return QObject::tr("Trace Image: drag a box on the image to trace only that part (else all of it); set what's "
+                       "traced in the panel. Enter: make it");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The panel
+// ---------------------------------------------------------------------------------------------
+
+void TraceTool::activate()
+{
+    m_panel = new CommandPanel(QObject::tr("Trace Image"), &view());
+    m_file = new QLabel;
+    m_file->setObjectName(QStringLiteral("traceFile"));
+    m_panel->addWidget(QObject::tr("Image"), m_file);
+    m_areaNote = new QLabel;
+    m_areaNote->setObjectName(QStringLiteral("traceArea"));
+    m_panel->addWidget(QObject::tr("Area"), m_areaNote);
+
+    m_pick = m_panel->addChoice(QObject::tr("Trace"), "tracePick",
+                                {QObject::tr("Dark parts"), QObject::tr("Light parts"), QObject::tr("A colour")});
+    m_threshold = m_panel->addCount(QObject::tr("Threshold"), "traceThreshold", 128, 0, 255);
+    m_threshold->setToolTip(QObject::tr("The brightness (0-255) it's split at"));
+    m_colour = new QToolButton;
+    m_colour->setObjectName(QStringLiteral("traceColour"));
+    m_colour->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_colour->setToolTip(QObject::tr("Click the image to pick it, or here to choose"));
+    m_panel->addWidget(QObject::tr("Colour"), m_colour);
+    m_closeness = m_panel->addCount(QObject::tr("Closeness"), "traceCloseness", 60, 0, 442);
+    m_closeness->setToolTip(QObject::tr("How different from the colour a pixel may be and still count"));
+    m_blur = m_panel->addNumber(QObject::tr("Smooth first"), "traceBlur", 0.0, 0.0, 20.0, QObject::tr(" px"));
+    m_blur->setToolTip(QObject::tr("Blur the picture first, by this much: for a photo's grain"));
+    m_despeckle = m_panel->addCount(QObject::tr("Ignore specks"), "traceDespeckle", 8, 0, 100000);
+    m_despeckle->setSuffix(QObject::tr(" px"));
+    m_despeckle->setToolTip(QObject::tr("Areas (and holes) of fewer pixels than this are left out"));
+    m_smoothness = m_panel->addNumber(QObject::tr("Corners"), "traceSmoothness", 1.0, 0.0, 1.33, QString());
+    m_smoothness->setSingleStep(0.1);
+    m_smoothness->setToolTip(QObject::tr("0: all corners, sharp; 1.33: all curves. 1 is in between"));
+    m_simple = m_panel->addCheck(QObject::tr("Simple geometry"), "traceSimple", true);
+    m_simple->setToolTip(QObject::tr("Lines, arcs and circles where they fit, splines only where they don't"));
+    m_tolerance = m_panel->addNumber(QObject::tr("Tolerance"), "traceTolerance", 1.0, 0.05, 20.0, QObject::tr(" px"));
+    m_tolerance->setSingleStep(0.25);
+    m_tolerance->setToolTip(QObject::tr("How far a line, arc or circle may stray from the traced outline"));
+    m_fill = m_panel->addCheck(QObject::tr("Fill"), "traceFill", true);
+    m_fill->setToolTip(QObject::tr("Fill what's traced with its average colour"));
+    m_summary = new QLabel;
+    m_summary->setObjectName(QStringLiteral("traceSummary"));
+    m_summary->setWordWrap(true);
+    m_panel->addWidget(QString(), m_summary);
+    m_panel->addButtons();
+
+    m_timer = new QTimer(m_panel);
+    m_timer->setSingleShot(true);
+    m_timer->setInterval(120);
+    QObject::connect(m_timer, &QTimer::timeout, m_panel, [this] { retrace(); });
+    QObject::connect(m_panel, &CommandPanel::changed, m_panel, [this] {
+        if (!m_syncing) {
+            syncPanel();
+            retraceSoon();
+        }
+    });
+    QObject::connect(m_colour, &QToolButton::clicked, m_panel, [this] {
+        const QColor c = QColorDialog::getColor(m_picked, &view(), QObject::tr("Colour to trace"));
+        if (c.isValid()) {
+            pickColour(c);
+        }
+    });
+    QObject::connect(m_panel, &CommandPanel::accepted, m_panel, [this] { make(); });
+    QObject::connect(m_panel, &CommandPanel::rejected, m_panel, [this] { view().setTool(ToolKind::Select); });
+    QObject::connect(&doc(), &Document::changed, m_panel, [this] {
+        if (m_image != kNoId && !doc().sketch().hasImage(m_image)) {
+            setImage(kNoId);
+        }
+    });
+    m_panel->show();
+
+    // One image (in the layer being edited, else anywhere): that one.
+    if (m_image == kNoId) {
+        Id only = kNoId;
+        int count = 0;
+        for (const auto& [id, im] : doc().sketch().images()) {
+            if (im.visible) {
+                ++count;
+                only = id;
+            }
+        }
+        if (count == 1) {
+            setImage(only);
+        }
+    }
+    syncPanel();
+    view().setFocus();
+}
+
+void TraceTool::syncPanel()
+{
+    if (!m_panel) {
+        return;
+    }
+    m_syncing = true;
+    const bool colour = m_pick->currentIndex() == 2;
+    m_panel->setRowVisible(m_threshold, !colour);
+    m_panel->setRowVisible(m_colour, colour);
+    m_panel->setRowVisible(m_closeness, colour);
+    m_panel->setRowVisible(m_tolerance, m_simple->isChecked());
+    m_colour->setIcon(swatch(m_picked));
+    m_colour->setText(m_picked.name());
+    const core::Sketch& s = doc().sketch();
+    if (s.hasImage(m_image)) {
+        m_file->setText(QFileInfo(QString::fromStdString(s.image(m_image).source)).fileName());
+        m_areaNote->setText(m_area.isEmpty() ? QObject::tr("All of it (drag a box on it for part)")
+                                             : QObject::tr("%1 x %2 px of it").arg(m_area.width()).arg(m_area.height()));
+    }
+    else {
+        m_file->setText(QObject::tr("(click an image)"));
+        m_areaNote->clear();
+    }
+    if (m_image == kNoId) {
+        m_summary->clear();
+    }
+    else if (m_picture.isNull()) {
+        m_summary->setText(QObject::tr("Its picture can't be read"));
+    }
+    else if (m_result.picked == 0) {
+        m_summary->setText(QObject::tr("Nothing picked: change what's traced, or the threshold"));
+    }
+    else {
+        QStringList made;
+        auto count = [&](int n, const QString& one, const QString& many) {
+            if (n > 0) {
+                made << (n == 1 ? one : many.arg(n));
+            }
+        };
+        count(m_result.lines, QObject::tr("1 line"), QObject::tr("%1 lines"));
+        count(m_result.arcs, QObject::tr("1 arc"), QObject::tr("%1 arcs"));
+        count(m_result.circles, QObject::tr("1 circle"), QObject::tr("%1 circles"));
+        count(m_result.splines, QObject::tr("1 spline"), QObject::tr("%1 splines"));
+        m_summary->setText(made.isEmpty() ? QObject::tr("No outlines (all specks?)") : made.join(QStringLiteral(", ")));
+    }
+    m_syncing = false;
+}
+
+trace::Options TraceTool::options() const
+{
+    trace::Options o;
+    if (!m_panel) {
+        return o;
+    }
+    o.pick = m_pick->currentIndex() == 0 ? trace::Pick::Dark : m_pick->currentIndex() == 1 ? trace::Pick::Light : trace::Pick::Colour;
+    o.threshold = m_threshold->value();
+    o.colour = m_picked;
+    o.closeness = m_closeness->value();
+    o.blur = m_blur->value();
+    o.despeckle = m_despeckle->value();
+    o.smoothness = m_smoothness->value();
+    o.simple = m_simple->isChecked();
+    o.tolerance = m_tolerance->value();
+    return o;
+}
+
+void TraceTool::setImage(Id image)
+{
+    const core::Sketch& s = doc().sketch();
+    m_image = s.hasImage(image) ? image : kNoId;
+    m_picture = m_image != kNoId ? trace::decode(s.image(m_image)) : QImage();
+    m_area = {};
+    m_result = {};
+    retrace();
+}
+
+void TraceTool::setArea(core::Vec2 a, core::Vec2 b)
+{
+    if (m_image == kNoId || m_picture.isNull()) {
+        return;
+    }
+    const QRect area = trace::areaOf(doc().sketch().image(m_image), m_picture, a, b);
+    if (area.width() < 2 || area.height() < 2) {
+        return;
+    }
+    m_area = area;
+    retrace();
+}
+
+void TraceTool::pickColour(QColor colour)
+{
+    if (!colour.isValid()) {
+        return;
+    }
+    m_picked = colour;
+    if (m_pick && m_pick->currentIndex() != 2) {
+        m_pick->setCurrentIndex(2);  // (changed: retraced)
+    }
+    syncPanel();
+    retraceSoon();
+}
+
+void TraceTool::retraceSoon()
+{
+    m_stale = true;
+    if (m_timer) {
+        m_timer->start();
+    }
+}
+
+void TraceTool::retrace()
+{
+    m_stale = false;
+    if (m_timer) {
+        m_timer->stop();
+    }
+    m_result = {};
+    if (m_image != kNoId && !m_picture.isNull()) {
+        m_result = trace::trace(doc().sketch().image(m_image), m_picture, m_area, options());
+    }
+    syncPanel();
+    refresh();
+}
+
+const trace::Result& TraceTool::preview()
+{
+    if (m_stale) {
+        retrace();
+    }
+    return m_result;
+}
+
+bool TraceTool::make()
+{
+    preview();
+    if (m_image == kNoId || m_result.outlines.empty()) {
+        emit view().message(m_image == kNoId ? QObject::tr("Click an image to trace first")
+                                             : QObject::tr("Nothing to make: change what's traced"));
+        return false;
+    }
+    const core::Image& im = doc().sketch().image(m_image);
+    if (im.layer != doc().sketch().activeLayer()) {
+        doc().setActiveLayer(im.layer);  // (traced into the image's layer)
+    }
+    const QColor fill = m_fill->isChecked() ? m_result.colour : QColor();
+    const trace::Result made = m_result;
+    Id sublayer = kNoId;
+    if (!view().tryEdit(QObject::tr("Trace image"), [&](Editor& ed) { sublayer = trace::add(ed, made, fill); })) {
+        return false;
+    }
+    emit view().message(QObject::tr("Traced into %1: %2").arg(QString::fromStdString(doc().sketch().sublayer(sublayer).name),
+                                                             m_summary->text()));
+    view().setTool(ToolKind::Select);  // (this tool is gone after this)
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------------------------
+
+void TraceTool::press(const ToolEvent& e)
+{
+    if (e.button != Qt::LeftButton) {
+        return;
+    }
+    const Id hit = view().imageAt(e.world);
+    if (m_image == kNoId || (hit != kNoId && hit != m_image && !doc().sketch().image(m_image).contains({e.world.x, e.world.y}))) {
+        if (hit != kNoId) {
+            setImage(hit);
+        }
+        return;
+    }
+    m_pressed = true;
+    m_boxing = false;
+    m_from = m_to = e.world;
+    m_pressScreen = e.screen;
+}
+
+void TraceTool::move(const ToolEvent& e)
+{
+    if (m_pressed) {
+        m_to = e.world;
+        const QPointF d = e.screen - m_pressScreen;
+        if (!m_boxing && std::hypot(d.x(), d.y()) >= 4.0) {
+            m_boxing = true;
+        }
+        refresh();
+    }
+}
+
+void TraceTool::release(const ToolEvent& e)
+{
+    if (e.button != Qt::LeftButton || !m_pressed) {
+        return;
+    }
+    m_pressed = false;
+    if (m_boxing) {
+        m_boxing = false;
+        setArea(m_from, e.world);
+        return;
+    }
+    // A click: in colour mode, that colour.
+    if (m_pick->currentIndex() == 2 && m_image != kNoId) {
+        pickColour(trace::colourAt(doc().sketch().image(m_image), m_picture, e.world));
+    }
+}
+
+bool TraceTool::cancel()
+{
+    if (m_pressed) {
+        m_pressed = m_boxing = false;
+        refresh();
+        return true;
+    }
+    if (!m_area.isEmpty()) {
+        m_area = {};  // (back to all of it)
+        retrace();
+        return true;
+    }
+    return false;
+}
+
+bool TraceTool::keyPress(int key, const QString& /*text*/)
+{
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        make();
+        return true;
+    }
+    return false;
+}
+
+void TraceTool::paintOverlay(QPainter& painter)
+{
+    if (m_image == kNoId || m_picture.isNull() || !doc().sketch().hasImage(m_image)) {
+        return;
+    }
+    const core::Image& im = doc().sketch().image(m_image);
+    auto onScreen = [&](double px, double py) { return view().toScreen(trace::toDrawing(im, m_picture, px, py)); };
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    // The area: being dragged out, or chosen.
+    QRect area = m_area;
+    if (m_boxing) {
+        area = trace::areaOf(im, m_picture, m_from, m_to);
+    }
+    if (!area.isEmpty()) {
+        QPolygonF box;
+        for (const QPoint c : {area.topLeft(), QPoint(area.right() + 1, area.top()), QPoint(area.right() + 1, area.bottom() + 1),
+                               QPoint(area.left(), area.bottom() + 1)}) {
+            box << onScreen(c.x(), c.y());
+        }
+        painter.setPen(QPen(kAccent, 1.5, Qt::DashLine));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPolygon(box);
+    }
+    // What it would make.
+    if (!m_boxing) {
+        QPainterPath path;
+        for (const auto& line : trace::polylines(m_result)) {
+            if (line.empty()) {
+                continue;
+            }
+            path.moveTo(view().toScreen(line.front()));
+            for (size_t i = 1; i < line.size(); ++i) {
+                path.lineTo(view().toScreen(line[i]));
+            }
+        }
+        painter.setPen(QPen(kPreview, 1.6));
+        painter.drawPath(path);
+    }
+    painter.restore();
+}

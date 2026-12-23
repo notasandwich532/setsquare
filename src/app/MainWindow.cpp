@@ -246,6 +246,7 @@ const std::pair<ToolKind, const char*> kToolNames[] = {
     {ToolKind::ResetFill, "reset_fill"},
     {ToolKind::Hatch, "hatch"},
     {ToolKind::Image, "image"},
+    {ToolKind::Trace, "trace"},
     {ToolKind::Eyedropper, "eyedropper"},
     {ToolKind::Group, "group"},
     {ToolKind::Measure, "measure"},
@@ -1428,6 +1429,7 @@ void MainWindow::createActions()
                           {ToolKind::Project, tr("Project"), {}},
                       });
     toolbar->addAction(m_insertImage);
+    addTools(toolbar, {{ToolKind::Trace, tr("Trace Image"), {}}});
     // The modify tools follow on the same toolbar, after a group divider: a line with half a tool
     // button's space either side (stronger than the plain separators within a group).
     QToolBar* modifyBar = toolbar;

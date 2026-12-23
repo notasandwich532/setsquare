@@ -7,6 +7,7 @@ following, each under its own licence. In the download, their licence texts are 
 | What | Used for | Licence |
 |---|---|---|
 | [PlaneGCS](https://github.com/FreeCAD/FreeCAD) (from FreeCAD's Sketcher; vendored in `third_party/planegcs`, with local changes listed in its README) | the constraint solver | LGPL-2.1-or-later |
+| [Potrace](https://potrace.sourceforge.net) (© Peter Selinger; its library, vendored in `third_party/potrace`, unmodified) | tracing images | GPL-2.0-or-later |
 | [Qt 6](https://www.qt.io) (© The Qt Company Ltd and other contributors) | the user interface, drawing, SVG, PDF | LGPL-3.0 |
 | [Python](https://www.python.org) (CPython, with its standard library) | scripting | PSF License |
 | [pybind11](https://github.com/pybind/pybind11) | connecting Python to the app | BSD-3-Clause |

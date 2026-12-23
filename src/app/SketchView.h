@@ -72,6 +72,7 @@ public:
     // --- tools ---
     void setTool(ToolKind kind);
     ToolKind toolKind() const { return m_toolKind; }
+    Tool* tool() const { return m_tool.get(); }  // (the active tool: for tests)
     ToolKind previousTool() const { return m_previousTool; }  // the one before this (not the eyedropper)
     QString hint() const;
     void refreshTool();  // repaint and re-publish the tool's hint
@@ -102,6 +103,8 @@ public:
     void editHatch(core::Id fill);
     // The Image tool, on a reference image.
     void editImage(core::Id image);
+    // The Trace Image tool, on a reference image.
+    void traceImage(core::Id image);
     // An image drawn in place of the one with its id (an edit in progress, e.g. while dragging it).
     void setImagePreview(std::optional<core::Image> image);
     const std::optional<core::Image>& imagePreview() const { return m_imagePreview; }

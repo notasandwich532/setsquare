@@ -11,6 +11,7 @@
 #include "Editor.h"
 #include "Images.h"
 #include "TextShapes.h"
+#include "Trace.h"
 
 #include <core/Annotations.h>
 #include <core/Parameters.h>
@@ -3166,6 +3167,82 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            py::arg("flip_v") = py::none(), py::arg("visible") = py::none(),
            "Change a reference image's placement (any of them): centre, size (width or height, mm), angle, opacity, "
            "flips, and whether it shows.")
+        .def("trace", [](const SketchH&, py::handle image, py::object area, const std::string& pick, int threshold,
+                         py::object color, int closeness, double blur, int despeckle, double smoothness, bool simple,
+                         double tolerance, py::object fill) {
+            const Id id = idOf(image);
+            if (!sketch().hasImage(id)) {
+                throw py::value_error("not an image");
+            }
+            const core::Image im = sketch().image(id);
+            const QImage picture = trace::decode(im);
+            if (picture.isNull()) {
+                throw py::value_error("its picture can't be read (" + im.source + ")");
+            }
+            trace::Options o;
+            if (pick == "dark") o.pick = trace::Pick::Dark;
+            else if (pick == "light") o.pick = trace::Pick::Light;
+            else if (pick == "color" || pick == "colour") o.pick = trace::Pick::Colour;
+            else throw py::value_error("pick: 'dark', 'light' or 'color'");
+            o.threshold = threshold;
+            if (!color.is_none()) {
+                const core::Color c = colorArg(color);
+                o.colour = QColor(c.r, c.g, c.b);
+            }
+            o.closeness = closeness;
+            o.blur = blur;
+            o.despeckle = despeckle;
+            o.smoothness = smoothness;
+            o.simple = simple;
+            o.tolerance = tolerance;
+            QRect pixels;
+            if (!area.is_none()) {
+                const auto corners = area.cast<py::sequence>();
+                if (py::len(corners) != 2) {
+                    throw py::value_error("area: two opposite corners, ((x0, y0), (x1, y1))");
+                }
+                pixels = trace::areaOf(im, picture, vecArg(corners[0]), vecArg(corners[1]));
+                if (pixels.isEmpty()) {
+                    throw py::value_error("area: it misses the image");
+                }
+            }
+            const trace::Result r = trace::trace(im, picture, pixels, o);
+            QColor paint;
+            if (py::isinstance<py::bool_>(fill)) {
+                paint = fill.cast<bool>() ? r.colour : QColor();
+            }
+            else if (!fill.is_none()) {
+                const core::Color c = colorArg(fill);
+                paint = QColor(c.r, c.g, c.b);
+            }
+            core::Id sublayer = kNoId;
+            {
+                Call call;
+                if (im.layer != sketch().activeLayer()) {
+                    call.target().setActiveLayer(im.layer);  // (traced into the image's layer)
+                }
+                call.target().edit(QStringLiteral("Trace"), [&](Editor& ed) { sublayer = trace::add(ed, r, paint); });
+            }
+            py::dict d;
+            d["sublayer"] = sketch().sublayer(sublayer).name;
+            d["outlines"] = r.outlines.size();
+            d["lines"] = r.lines;
+            d["arcs"] = r.arcs;
+            d["circles"] = r.circles;
+            d["splines"] = r.splines;
+            d["picked"] = r.picked;
+            d["color"] = r.colour.isValid() ? r.colour.name().toStdString() : std::string();
+            return d;
+        }, py::arg("image"), py::arg("area") = py::none(), py::arg("pick") = "dark", py::arg("threshold") = 128,
+           py::arg("color") = py::none(), py::arg("closeness") = 60, py::arg("blur") = 0.0, py::arg("despeckle") = 8,
+           py::arg("smoothness") = 1.0, py::arg("simple") = true, py::arg("tolerance") = 1.0, py::arg("fill") = true,
+           "Trace a reference image into geometry (Potrace), in a new sublayer 'Trace' of its layer. area: two opposite "
+           "corners on the drawing (along the image's sides) to trace only that; else all of it. pick: 'dark' (darker "
+           "than threshold, 0-255), 'light', or 'color' (within closeness of color). blur: pixels, smoothed first "
+           "(photos); despeckle: areas of fewer pixels left out; smoothness: 0 all corners .. 1.33 all curves. simple: "
+           "lines, arcs and circles where they fit within tolerance (pixels), else splines. fill: the traced colour "
+           "(True), a colour, or False. Unconstrained. Returns what it made: {sublayer, outlines, lines, arcs, circles, "
+           "splines, picked, color}.")
         .def_property_readonly("images", [](const SketchH&) {
             std::vector<Id> ids;
             for (const auto& [id, im] : sketch().images()) {

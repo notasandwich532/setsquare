@@ -13,9 +13,12 @@ add_library(drawdoc STATIC
     Plugins.h
     TextShapes.cpp
     TextShapes.h
+    Trace.cpp
+    Trace.h
 )
 target_include_directories(drawdoc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(drawdoc PUBLIC drawcore Qt6::Core Qt6::Gui Qt6::Svg)  # (Svg: the PDF export draws the SVG export)
+target_link_libraries(drawdoc PRIVATE potrace)  # (Trace)
 # The app's version (project() above), for what it says it is and plugins that need a newer one.
 target_compile_definitions(drawdoc PUBLIC SETSQUARE_VERSION="${PROJECT_VERSION}")
 setsquare_warnings(drawdoc)
@@ -85,6 +88,8 @@ add_library(setsquare_lib STATIC
     tools/GradientTool.h
     tools/ImageTool.cpp
     tools/ImageTool.h
+    tools/TraceTool.cpp
+    tools/TraceTool.h
     tools/AnnotateTool.cpp
     tools/AnnotateTool.h
     tools/MeasureTool.cpp

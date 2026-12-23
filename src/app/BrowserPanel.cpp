@@ -656,6 +656,10 @@ void BrowserPanel::showMenu(const QPoint& at)
                     m_doc.setActiveLayer(m_doc.sketch().image(id).layer);
                     m_view.editImage(id);
                 })->setEnabled(visible);
+            menu.addAction(tr("Trace..."), this, [this, id] {
+                    m_doc.setActiveLayer(m_doc.sketch().image(id).layer);
+                    m_view.traceImage(id);
+                })->setEnabled(visible);
             menu.addAction(visible ? tr("Hide") : tr("Show"), this, [this, id] {
                 core::Image im = m_doc.sketch().image(id);
                 im.visible = !im.visible;
