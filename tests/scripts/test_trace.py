@@ -99,4 +99,29 @@ doc.new()
 s.trace(s.image(path, at=(0, 0), width=12, angle=1.5), pick="dark", threshold=60)
 assert not s.constraints  # (off by default)
 
+# Tangent splines with level lines: a slot (between two fingers), turned a degree: its sides held
+# upright, and each end a spline leaving both sides along them (after the solve, as drawn).
+import math
+def slot(x, y):
+    cx, r = 50, 4
+    if 20 <= y + 0.5 <= 60 and abs(x + 0.5 - cx) <= r:
+        return (0, 0, 0)
+    if min((x + 0.5 - cx) ** 2 + (y + 0.5 - e) ** 2 for e in (20, 60)) <= r * r:
+        return (0, 0, 0)
+    return (255, 255, 255)
+slot_path = os.path.join(os.path.dirname(path), "slot.png")
+png(slot_path, 100, 80, slot)
+doc.new()
+r = s.trace(s.image(slot_path, at=(0, 0), width=10, angle=1), pick="dark", threshold=128, curves="splines", level=2)
+assert r["lines"] == 2 and r["splines"] == 2, r
+assert sorted(c.type for c in s.constraints) == ["vertical", "vertical"], [c.type for c in s.constraints]
+assert s.solve().ok
+for sp in s.splines:
+    assert sp.kind == "control", sp.kind
+    for end, nxt in ((sp.points[0], sp.points[1]), (sp.points[-1], sp.points[-2])):
+        line = [l for l in s.lines if end.id in (l.p1.id, l.p2.id)][0]
+        other = line.p2 if line.p1.id == end.id else line.p1
+        a = math.atan2(nxt.y - end.y, nxt.x - end.x) - math.atan2(end.y - other.y, end.x - other.x)
+        assert abs(math.degrees(math.remainder(a, 2 * math.pi))) < 0.5, (sp.points[0].pos, a)
+
 print("ok")

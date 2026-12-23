@@ -1137,13 +1137,23 @@ void settleJoints(std::vector<Draft>& pieces, double tol, double maxRadius)
 // where they're given (so it's tangent there to what it meets): its second control point on the
 // line through the first along `from`, its last but one so too. Fitted by least squares, with as
 // few control points as follow pts within tol. Empty if none does (or one would turn back).
-std::optional<std::vector<Vec2>> tangentSpline(const std::vector<Vec2>& pts, std::optional<Vec2> from, std::optional<Vec2> to,
+std::optional<std::vector<Vec2>> tangentSpline(const std::vector<Vec2>& edge, std::optional<Vec2> from, std::optional<Vec2> to,
                                                double tol)
 {
-    const size_t q = pts.size();
-    if (q < 4) {
+    if (edge.size() < 2) {
         return std::nullopt;
     }
+    // (A short curve can come with only a few edge points, too few to fit to: more, between them,
+    // along the edge: they're close, so it's straight enough between.)
+    std::vector<Vec2> pts{edge.front()};
+    const size_t want = 24;
+    for (size_t i = 1; i < edge.size(); ++i) {
+        const size_t split = edge.size() >= want ? 1 : (want + edge.size() - 2) / (edge.size() - 1);
+        for (size_t k = 1; k <= split; ++k) {
+            pts.push_back(add(edge[i - 1], mul(sub(edge[i], edge[i - 1]), static_cast<double>(k) / split)));
+        }
+    }
+    const size_t q = pts.size();
     const Vec2 a = pts.front(), b = pts.back();
     std::vector<double> along(q, 0.0);  // (how far along, 0 to 1: where each is, to start with)
     for (size_t j = 1; j < q; ++j) {
@@ -1159,7 +1169,13 @@ std::optional<std::vector<Vec2>> tangentSpline(const std::vector<Vec2>& pts, std
         const double k = std::clamp(std::floor(u), 0.0, static_cast<double>(pieces.size() - 1));
         return pieces[static_cast<size_t>(k)].at(u - k);
     };
-    const size_t most = std::min<size_t>(24, 4 + q / 3);
+    // (No more control points than one a few pixels along it: more and it can wriggle, following the
+    // edge's noise as closely as its shape.)
+    double length = 0;
+    for (size_t j = 1; j < edge.size(); ++j) {
+        length += dist(edge[j - 1], edge[j]);
+    }
+    const size_t most = std::min<size_t>({24, 4 + q / 3, 4 + static_cast<size_t>(length / 6)});
     for (size_t n = 4; n <= most; ++n) {
         const double m = static_cast<double>(n - 3);  // (its parameter runs 0 to m: one a piece)
         std::vector<double> u(q);
@@ -1334,46 +1350,116 @@ void smoothSplines(std::vector<Draft>& pieces, double tol)
         }
         return std::nullopt;
     };
-    // The way a run of edge points heads off, from its first (a few pixels along).
+    // The way a run of edge points heads off, from its first (a few pixels along, or an eighth of
+    // the way along a short one: a tight curve, a slot's end, has turned well round in 3 pixels,
+    // and a semicircle 45 degrees a quarter of the way round).
     auto heading = [](const std::vector<Vec2>& pts, bool fromEnd) -> std::optional<Vec2> {
         const size_t q = pts.size();
-        const Vec2 start = fromEnd ? pts[q - 1] : pts[0];
+        double total = 0;
         for (size_t k = 1; k < q; ++k) {
+            total += dist(pts[k - 1], pts[k]);
+        }
+        const double reach = std::min(3.0, total / 8);
+        // (From the first edge point after the joint, not the joint: put onto a squared-up line, it
+        // can be a fraction of a pixel off the edge, which over a pixel or two skews the way.)
+        const size_t first = q > 2 ? 1 : 0;
+        const Vec2 start = fromEnd ? pts[q - 1 - first] : pts[first];
+        for (size_t k = first + 1; k < q; ++k) {
             const Vec2 p = fromEnd ? pts[q - 1 - k] : pts[k];
             const double l = dist(p, start);
-            if (l >= 3.0) {
+            if (l >= reach && l > 1e-9) {
                 const Vec2 w = mul(sub(p, start), 1 / l);
                 return fromEnd ? mul(w, -1.0) : w;
             }
         }
         return std::nullopt;
     };
-    const double smooth = std::cos(35 * std::numbers::pi / 180);
+
+    // A joint `back` pixels further back along a line (towards its other end): the line's end
+    // there, the edge's points it gives up handed to the spline.
+    auto backUp = [](Draft& line, Draft& spline, bool lineBefore, double back) {
+        const Vec2 far = lineBefore ? line.pts.front() : line.pts.back();
+        const Vec2 joint = lineBefore ? line.pts.back() : line.pts.front();
+        const double l = dist(far, joint);
+        if (back <= 0 || l <= 2 * back) {
+            return back <= 0;
+        }
+        const Vec2 moved = add(joint, mul(sub(far, joint), back / l));
+        std::vector<Vec2> given;  // (the edge's points past the new joint, the way the spline runs)
+        std::vector<Vec2> kept;
+        for (Vec2 p : line.pts) {
+            const double along = dot(sub(p, joint), mul(sub(far, joint), 1 / l));
+            (along < back ? given : kept).push_back(p);
+        }
+        if (lineBefore) {
+            kept.push_back(moved);
+            std::vector<Vec2> pts{moved};
+            pts.insert(pts.end(), given.begin(), given.end());
+            pts.insert(pts.end(), spline.pts.begin() + 1, spline.pts.end());
+            line.pts = std::move(kept);
+            spline.pts = std::move(pts);
+        }
+        else {
+            kept.insert(kept.begin(), moved);
+            std::vector<Vec2> pts(spline.pts.begin(), spline.pts.end() - 1);
+            pts.insert(pts.end(), given.begin(), given.end());
+            pts.push_back(moved);
+            line.pts = std::move(kept);
+            spline.pts = std::move(pts);
+        }
+        return true;
+    };
     for (size_t k = 0; k < n; ++k) {
-        Draft& d = pieces[k];
-        if (d.kind != Piece::Kind::Spline || d.closed || d.pts.size() < 4) {
+        if (pieces[k].kind != Piece::Kind::Spline || pieces[k].closed || pieces[k].pts.size() < 2) {
             continue;
         }
-        std::optional<Vec2> from = way(pieces[(k + n - 1) % n], true);
-        std::optional<Vec2> to = way(pieces[(k + 1) % n], false);
-        const std::optional<Vec2> leaves = heading(d.pts, false), arrives = heading(d.pts, true);
-        if (from && (!leaves || dot(*from, *leaves) < smooth)) {
-            from.reset();  // (a corner there)
-        }
-        if (to && (!arrives || dot(*to, *arrives) < smooth)) {
-            to.reset();
-        }
-        if (!from && !to) {
-            continue;
-        }
-        // (Tangent within the tolerance; failing that, a little past it: tangent's what it's for.)
-        std::optional<std::vector<Vec2>> ctrl = tangentSpline(d.pts, from, to, tol);
-        if (!ctrl) {
-            ctrl = tangentSpline(d.pts, from, to, 1.5 * tol);
-        }
-        if (ctrl) {
+        const size_t before = (k + n - 1) % n, after = (k + 1) % n;
+        // Which ends could be tangent: beside a line or an arc, not at a plain corner (turned over
+        // 60 degrees from it). Whether they are is for the fit to say: tangent at both if a spline
+        // like that follows the edge, with the joints further back up the lines if need be (a line
+        // can run on past where the curve begins, as far as the tolerance lets it); else at one;
+        // else neither (it's left as it was).
+        const double corner = std::cos(60 * std::numbers::pi / 180);
+        auto candidate = [&](double back, bool atStart, bool atEnd) -> bool {
+            Draft d = pieces[k], prev = pieces[before], next = pieces[after];
+            const bool lineBefore = prev.kind == Piece::Kind::Line, lineAfter = next.kind == Piece::Kind::Line && after != before;
+            if ((atStart && lineBefore && !backUp(prev, d, true, back)) || (atEnd && lineAfter && !backUp(next, d, false, back))) {
+                return false;  // (the lines too short to give up so much)
+            }
+            std::optional<Vec2> from = atStart ? way(prev, true) : std::nullopt;
+            std::optional<Vec2> to = atEnd && after != before ? way(next, false) : std::nullopt;
+            const std::optional<Vec2> leaves = heading(d.pts, false), arrives = heading(d.pts, true);
+            if ((atStart && (!from || !leaves || dot(*from, *leaves) < corner)) || (atEnd && (!to || !arrives || dot(*to, *arrives) < corner))) {
+                return false;
+            }
+            // (Within the tolerance; failing that, a little past it: tangent's what it's for.)
+            std::optional<std::vector<Vec2>> ctrl = tangentSpline(d.pts, from, to, tol);
+            if (!ctrl) {
+                ctrl = tangentSpline(d.pts, from, to, 1.5 * tol);
+            }
+            if (!ctrl) {
+                return false;
+            }
             d.through = *ctrl;
             d.control = true;
+            pieces[k] = std::move(d);
+            pieces[before] = std::move(prev);
+            if (after != before) {
+                pieces[after] = std::move(next);
+            }
+            return true;
+        };
+        bool made = false;
+        for (auto [atStart, atEnd] : {std::pair{true, true}, std::pair{true, false}, std::pair{false, true}}) {
+            for (double back : {0.0, 1.0, 2.0, 3.0, 4.0, 6.0}) {
+                if (candidate(back, atStart, atEnd)) {
+                    made = true;
+                    break;
+                }
+            }
+            if (made) {
+                break;
+            }
         }
     }
 }
@@ -1419,12 +1505,117 @@ void curvesAsSplines(std::vector<Draft>& pieces, double tol)
     pieces = std::move(out);
 }
 
+// Lines within `level` degrees of the drawing's level or upright (`axes`: its x and y ways, in the
+// picture's pixels) made exactly so, through the middle of their points: before the splines beside
+// them are fitted (so they're tangent to the lines as they end up, not as they were). The joints
+// moved to suit: two levelled lines meet where they cross; anything else meets one where the joint
+// was, put onto it; an arc beside a moved joint goes through it again.
+void levelLines(std::vector<Draft>& pieces, double level, const std::array<Vec2, 2>& axes)
+{
+    const size_t n = pieces.size();
+    if (level <= 0 || n == 0) {
+        return;
+    }
+    const double within = std::cos(level * std::numbers::pi / 180);
+    struct Level
+    {
+        bool done = false;
+        Vec2 at, way;  // (a point on it, its way)
+    };
+    std::vector<Level> levels(n);
+    for (size_t k = 0; k < n; ++k) {
+        const Draft& d = pieces[k];
+        const double l = dist(d.pts.front(), d.pts.back());
+        if (d.kind != Piece::Kind::Line || l < 1e-9) {
+            continue;
+        }
+        const Vec2 u = mul(sub(d.pts.back(), d.pts.front()), 1 / l);
+        for (Vec2 axis : axes) {
+            const double c = dot(u, axis);
+            if (std::abs(c) >= within) {
+                Vec2 m;
+                for (Vec2 p : d.pts) {
+                    m = add(m, p);
+                }
+                levels[k] = {true, mul(m, 1.0 / static_cast<double>(d.pts.size())), mul(axis, c > 0 ? 1.0 : -1.0)};
+                break;
+            }
+        }
+    }
+    // Lines side by side squared the same way (a side traced in two, a little apart): one line,
+    // through all their points (else the joint between them, put onto one, leaves the other askew).
+    for (bool merged = true; merged && pieces.size() > 1;) {
+        merged = false;
+        for (size_t k = 0; k < pieces.size() && pieces.size() > 1; ++k) {
+            const size_t j = (k + 1) % pieces.size();
+            if (!levels[k].done || !levels[j].done || std::abs(cross(levels[k].way, levels[j].way)) > 1e-9
+                || dot(levels[k].way, levels[j].way) < 0) {
+                continue;
+            }
+            Draft& a = pieces[k];
+            a.pts.insert(a.pts.end(), pieces[j].pts.begin() + 1, pieces[j].pts.end());
+            Vec2 m;
+            for (Vec2 p : a.pts) {
+                m = add(m, p);
+            }
+            levels[k].at = mul(m, 1.0 / static_cast<double>(a.pts.size()));
+            pieces.erase(pieces.begin() + static_cast<std::ptrdiff_t>(j));
+            levels.erase(levels.begin() + static_cast<std::ptrdiff_t>(j));
+            merged = true;
+            break;
+        }
+    }
+    const size_t m = pieces.size();
+    auto onto = [](const Level& l, Vec2 p) { return add(l.at, mul(l.way, dot(sub(p, l.at), l.way))); };
+    if (m == 1) {
+        if (levels[0].done) {
+            pieces[0].pts.front() = onto(levels[0], pieces[0].pts.front());
+            pieces[0].pts.back() = onto(levels[0], pieces[0].pts.back());
+        }
+        return;
+    }
+    for (size_t k = 0; k < m; ++k) {  // (the joint between k and the next)
+        Draft& a = pieces[k];
+        Draft& b = pieces[(k + 1) % m];
+        const Level& A = levels[k];
+        const Level& B = levels[(k + 1) % m];
+        if (!A.done && !B.done) {
+            continue;
+        }
+        Vec2 joint = a.pts.back();
+        if (A.done && B.done) {
+            const double den = cross(A.way, B.way);
+            joint = std::abs(den) > 1e-9 ? add(A.at, mul(A.way, cross(sub(B.at, A.at), B.way) / den)) : onto(A, joint);
+        }
+        else {
+            joint = onto(A.done ? A : B, joint);
+        }
+        a.pts.back() = joint;
+        b.pts.front() = joint;
+    }
+    for (size_t k = 0; k < m; ++k) {
+        Draft& d = pieces[k];
+        if (d.kind == Piece::Kind::Spline && !d.through.empty() && !d.closed) {
+            d.through.front() = d.pts.front();
+            d.through.back() = d.pts.back();
+        }
+        else if (d.kind == Piece::Kind::Arc && dist(d.pts.front(), d.pts.back()) > 1e-9) {
+            const Vec2 s = d.pts.front(), e = d.pts.back(), mid = mul(add(s, e), 0.5);
+            Vec2 nrm{-(e.y - s.y), e.x - s.x};
+            nrm = mul(nrm, 1 / len(nrm));
+            d.center = add(mid, mul(nrm, dot(sub(d.center, mid), nrm)));
+            d.radius = dist(s, d.center);
+        }
+    }
+}
+
 // Moves a point along a direction to where the picture's edge is (its nearest, within reach).
 using EdgeFinder = std::function<Vec2(Vec2 at, Vec2 normal)>;
 
 // An outline's pieces, from Potrace's segments (its points moved onto the edge by `edge`, if given:
 // Potrace's are on the pixels' corners, a staircase that biases what's fitted to it).
-std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double maxRadius, const EdgeFinder& edge)
+std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double maxRadius, const EdgeFinder& edge,
+                       const std::array<Vec2, 2>& axes)
 {
     const double tol = std::max(0.05, o.tolerance);
     std::vector<Draft> out;
@@ -1545,6 +1736,7 @@ std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double ma
             }
         }
         settleJoints(out, tol, maxRadius);
+        levelLines(out, o.level, axes);
         if (o.splineCurves) {
             curvesAsSplines(out, tol);
         }
@@ -1596,6 +1788,7 @@ std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double ma
         out[1] = pair[1];
     }
     settleJoints(out, tol, maxRadius);
+    levelLines(out, o.level, axes);
     if (o.splineCurves) {
         curvesAsSplines(out, tol);
     }
@@ -1838,6 +2031,16 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
     result.perPixel = perPixel;
     auto world = [&](Vec2 p) { return toDrawing(image, picture, p.x, p.y); };
     const double maxRadius = 2.0 * std::hypot(w, h);
+    // The drawing's level and upright ways, in the picture's pixels (the image may be turned or
+    // mirrored): what Level lines squares lines to.
+    std::array<Vec2, 2> axes;
+    {
+        const Vec2 o = toPicture(image, picture, {0, 0});
+        for (int i = 0; i < 2; ++i) {
+            const Vec2 v = sub(toPicture(image, picture, i == 0 ? Vec2{1, 0} : Vec2{0, 1}), o);
+            axes[i] = mul(v, 1 / len(v));
+        }
+    }
 
     // The edge, between pixels: along the normal, the nearest place (within a pixel and a half)
     // where the picked measure crosses 0 (the picture's own edge, not the bitmap's staircase).
@@ -1872,7 +2075,7 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
         }
         // What runs along the edge of the area traced (or of the picture) is where it was cut, not
         // the picture's: left out, the outline open there (in pieces, if it's cut more than once).
-        const std::vector<Draft> drafts = fit(segs, options, maxRadius, edge);
+        const std::vector<Draft> drafts = fit(segs, options, maxRadius, edge, axes);
         const double x0 = area.left(), x1 = area.left() + area.width(), y0 = area.top(), y1 = area.top() + area.height();
         auto onEdge = [&](const Draft& d) {
             if (d.kind != Piece::Kind::Line) {
@@ -2226,8 +2429,8 @@ int addPieces(Editor& ed, const Result& result, const QColor& fill, double level
             switch (p.kind) {
                 case Piece::Kind::Line: {
                     const core::Id l = ed.line(a, b);
-                    // Within `level` of level or upright: held so (the solver squares it up, what it
-                    // meets following).
+                    // Within `level` of level or upright: held so (made so when it was fitted, so the
+                    // splines beside it are tangent to it as it is; this keeps it so).
                     if (level > 0) {
                         const double dx = std::abs(p.points[1].x - p.points[0].x), dy = std::abs(p.points[1].y - p.points[0].y);
                         const double tilt = std::atan2(dy, dx) * 180 / std::numbers::pi;  // (0 level .. 90 upright)
