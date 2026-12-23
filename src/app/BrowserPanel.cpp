@@ -529,20 +529,7 @@ void BrowserPanel::deleteSublayer(Id sublayer, bool ask)
 
 void BrowserPanel::moveSelectionTo(Id sublayer)
 {
-    std::vector<Id> items;
-    const core::Sketch& s = m_doc.sketch();
-    for (Id id : m_view.selection()) {
-        if ((s.hasEntity(id) && !s.isReference(id)) || s.hasConstraint(id) || s.hasText(id)) {
-            items.push_back(id);
-        }
-    }
-    if (items.empty()) {
-        emit m_view.message(tr("Select what to move first"));
-        return;
-    }
-    if (m_view.tryEdit(tr("Move to sublayer"), [&](Editor& ed) { ed.moveToSublayer(items, sublayer); })) {
-        m_view.setSelection({});
-    }
+    m_view.moveSelectionTo(sublayer);  // (as the canvas's right-click Move To does)
 }
 
 void BrowserPanel::addFolder()

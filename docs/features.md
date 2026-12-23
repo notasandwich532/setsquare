@@ -536,6 +536,14 @@ Right-click a row for its menu:
 beside it. A folder moves as a block. Double-click a name (or F2) to rename it. The **+** button adds
 a layer, sublayer or folder.
 
+**Moving geometry to another sublayer or layer:** select it, right-click on it and choose
+**Move To ▸** a sublayer (with more than one layer, under its layer), or **New Sublayer** in a layer
+to make one and move it there. A sublayer's **Move Selection Here** in the Browser does the same.
+A curve takes its points along, a text the points it sits on. Into another layer, since layers can't
+refer to each other, the constraints tying it to what stays are dropped (the message says how many),
+and a fill whose whole outline moves goes with it. A point still shared with a curve that isn't
+moving stops it: select that curve too.
+
 ---
 
 ## Reference images

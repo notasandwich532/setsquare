@@ -2155,7 +2155,14 @@ void SketchView::showGeneratedMenu(core::Id id, QPoint at)
     menu.addSeparator();
     QAction* plain = menu.addAction(tr("Make Plain"));
     plain->setToolTip(tr("Keep what %1 made as ordinary geometry, no longer its").arg(name));
+    if (!m_selection.empty()) {
+        menu.addSeparator();
+        addMoveToMenu(&menu);  // (its own actions run themselves: exec gives them back too, ignored below)
+    }
     QAction* chosen = menu.exec(at);
+    if (chosen && chosen != edit && chosen != again && chosen != plain) {
+        return;  // (one of Move To's)
+    }
     if (!chosen || !m_doc.sketch().generated().contains(id)) {
         return;
     }
@@ -2174,6 +2181,111 @@ void SketchView::showGeneratedMenu(core::Id id, QPoint at)
     if (!r.ok) {
         emit message(tr("%1 failed: see the script console").arg(name));
     }
+}
+
+namespace
+{
+// What of a selection can be moved to a sublayer: its geometry (not the axes), constraints, texts.
+std::vector<core::Id> movable(const core::Sketch& s, const std::set<core::Id>& selection)
+{
+    std::vector<core::Id> items;
+    for (core::Id id : selection) {
+        if ((s.hasEntity(id) && !s.isReference(id)) || s.hasConstraint(id) || s.hasText(id)) {
+            items.push_back(id);
+        }
+    }
+    return items;
+}
+
+// "Sublayer 2", or with more than one layer "Layer 1 › Sublayer 2".
+QString whereIs(const core::Sketch& s, core::Id sublayer)
+{
+    const QString name = QString::fromStdString(s.sublayer(sublayer).name);
+    if (s.layers().size() < 2) {
+        return name;
+    }
+    return QStringLiteral("%1 › %2").arg(QString::fromStdString(s.layer(s.layerOfSublayer(sublayer)).name), name);
+}
+}  // namespace
+
+bool SketchView::moveSelectionTo(core::Id sublayer)
+{
+    const std::vector<core::Id> items = movable(m_doc.sketch(), m_selection);
+    if (items.empty()) {
+        emit message(tr("Select what to move first"));
+        return false;
+    }
+    const size_t constraints = m_doc.sketch().constraints().size();
+    if (!tryEdit(tr("Move to sublayer"), [&](Editor& ed) { ed.moveToSublayer(items, sublayer); })) {
+        return false;
+    }
+    const core::Sketch& s = m_doc.sketch();
+    const size_t dropped = constraints - s.constraints().size();
+    QString said = tr("Moved to %1").arg(whereIs(s, sublayer));
+    if (dropped > 0) {
+        said += dropped == 1 ? tr(" (1 constraint tying it to what stayed was dropped: layers can't refer to each other)")
+                             : tr(" (%1 constraints tying it to what stayed were dropped: layers can't refer to each other)").arg(dropped);
+    }
+    emit message(said);
+    setSelection({});
+    return true;
+}
+
+void SketchView::addMoveToMenu(QMenu* menu)
+{
+    const core::Sketch& s = m_doc.sketch();
+    const std::vector<core::Id> items = movable(s, m_selection);
+    QMenu* to = menu->addMenu(tr("Move To"));
+    to->setObjectName(QStringLiteral("moveToMenu"));
+    to->setEnabled(!items.empty());
+    // Where it all is now (one sublayer: that one's ticked).
+    std::set<core::Id> from;
+    for (core::Id id : items) {
+        from.insert(s.sublayerOf(id));
+    }
+    const bool layers = s.layers().size() > 1;
+    for (const core::Layer& layer : s.layers()) {
+        QMenu* in = to;
+        if (layers) {
+            in = to->addMenu(QString::fromStdString(layer.name));
+        }
+        for (core::Id sub : s.sublayersOf(layer.id)) {
+            QAction* a = in->addAction(QString::fromStdString(s.sublayer(sub).name), this, [this, sub] { moveSelectionTo(sub); });
+            if (from.size() == 1 && *from.begin() == sub) {
+                a->setCheckable(true);
+                a->setChecked(true);
+                a->setEnabled(false);  // (already there)
+            }
+        }
+        in->addSeparator();
+        const core::Id lid = layer.id;
+        in->addAction(tr("New Sublayer"), this, [this, lid, items] {
+            // (made in that layer, the moved things in it, one undo step; it's then the one edited)
+            m_doc.setActiveLayer(lid);
+            const size_t constraints = m_doc.sketch().constraints().size();
+            core::Id made = core::kNoId;
+            if (tryEdit(tr("Move to new sublayer"), [&](Editor& ed) {
+                    made = ed.addSublayer(tr("Sublayer"));
+                    ed.moveToSublayer(items, made);
+                })) {
+                const size_t dropped = constraints - m_doc.sketch().constraints().size();
+                QString said = tr("Moved to %1, new").arg(whereIs(m_doc.sketch(), made));
+                if (dropped > 0) {
+                    said += tr(" (%n constraint(s) tying it to what stayed dropped)", nullptr, static_cast<int>(dropped));
+                }
+                emit message(said);
+                setSelection({});
+            }
+        });
+    }
+}
+
+void SketchView::showSelectionMenu(QPoint at)
+{
+    QMenu menu(this);
+    menu.setObjectName(QStringLiteral("selectionMenu"));
+    addMoveToMenu(&menu);
+    menu.exec(at);
 }
 
 QString SketchView::suggestedParameterName(core::Id id) const
@@ -3024,23 +3136,29 @@ void SketchView::mousePressEvent(QMouseEvent* event)
     }
     if (event->button() == Qt::RightButton && !m_tool->takesRightClicks()) {
         // Right-click backs out of whatever the tool is in the middle of; with nothing to back
-        // out of, on a dimension it offers what can be done with it, else the recently used tools
-        // at the cursor.
+        // out of, on a dimension, what a plugin made or what's selected it offers what can be done
+        // with it, else the recently used tools at the cursor.
         if (!m_tool->cancel()) {
             const core::Id hit = m_presentation ? core::kNoId : pickAt(event->position(), true);
             const core::Sketch& s = m_doc.sketch();
-            // (what a plugin made: the geometry or a text there)
+            // (what a plugin made: the geometry or a text there; and whether that's selected)
             core::Id made = core::kNoId;
+            bool onSelection = false;
             if (!m_presentation) {
                 const core::Id item = pickAt(event->position(), false);
                 const core::Id text = textAt(event->position());
                 made = s.generatedOf(item != core::kNoId ? item : text);
+                onSelection = m_selection.contains(item) || m_selection.contains(text)
+                    || (hit != core::kNoId && m_selection.contains(hit));
             }
             if (hit != core::kNoId && s.hasConstraint(hit) && core::isDimension(s.constraint(hit).type)) {
                 showDimensionMenu(hit, event->globalPosition().toPoint());
             }
             else if (made != core::kNoId) {
-                showGeneratedMenu(made, event->globalPosition().toPoint());
+                showGeneratedMenu(made, event->globalPosition().toPoint());  // (and Move To, with a selection)
+            }
+            else if (onSelection) {
+                showSelectionMenu(event->globalPosition().toPoint());
             }
             else {
                 emit recentToolsRequested(event->globalPosition().toPoint());

@@ -953,6 +953,21 @@ void Editor::moveToSublayer(const std::vector<Id>& items, Id sublayer)
             m_sketch.setSublayerOf(cid, sublayer);
         }
     }
+    // Into another layer: a fill whose whole outline went goes with it (fills are their layer's).
+    if (crossing) {
+        std::vector<core::Fill> carried;
+        for (const auto& [fid, f] : m_sketch.fills()) {
+            if (f.layer != toLayer && !f.boundary.empty()
+                && std::ranges::all_of(f.boundary, [&](Id c) { return moving.contains(c); })) {
+                core::Fill moved = f;
+                moved.layer = toLayer;
+                carried.push_back(std::move(moved));
+            }
+        }
+        for (const core::Fill& f : carried) {
+            m_sketch.setFill(f);
+        }
+    }
     log(QStringLiteral("s.move_to_sublayer(%1, %2)").arg(list(m_sketch, items), sublayerName(m_sketch, sublayer)));
 }
 

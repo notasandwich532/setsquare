@@ -408,3 +408,100 @@ TEST_CASE("A quick plugin: no notice", "[mainwindow][plugins]")
     CHECK(!everShown);
     CHECK(!notice->isVisible());
 }
+TEST_CASE("Right-click on what's selected: Move To another layer's sublayer (ties dropped, its fill with it)", "[mainwindow][layers]")
+{
+    MainWindow window;
+    window.resize(1000, 700);
+    window.show();
+    auto* view = window.findChild<SketchView*>();
+    REQUIRE(view != nullptr);
+    Document& doc = view->document();
+    // Layer 1: a filled square, and a line tied to it by a dimension. Layer 2, with a sublayer of its own.
+    core::Id side = core::kNoId, other = core::kNoId, layer1 = doc.sketch().activeLayer(), target = core::kNoId;
+    std::vector<core::Id> square;
+    REQUIRE(view->tryEdit("setup", [&](Editor& ed) {
+        const core::Id a = ed.point(0, 0), b = ed.point(20, 0), c = ed.point(20, 20), d = ed.point(0, 20);
+        square = {ed.line(a, b), ed.line(b, c), ed.line(c, d), ed.line(d, a)};
+        side = square[0];
+        other = ed.line(ed.point(40, 0), ed.point(60, 0));
+        ed.constrain(core::ConstraintType::HorizontalDistance, {b, ed.sketch().line(other).p1}, 20.0);
+    }));
+    REQUIRE(view->tryEdit("fill", [&](Editor& ed) { ed.fill({10, 10}, core::Color{0x33, 0x66, 0x99, 255}); }));
+    REQUIRE(view->tryEdit("layer", [&](Editor& ed) {
+        ed.addLayer("Upper");
+        target = ed.addSublayer("Parts");
+    }));
+    doc.setActiveLayer(layer1);
+    view->fitAll();
+    QCoreApplication::processEvents();
+
+    // The square selected; right-click on one of its sides: Move To > Upper > Parts.
+    view->setSelection({square.begin(), square.end()});
+    QString said;
+    QObject::connect(view, &SketchView::message, [&](const QString& m) { said = m; });
+    QStringList listed;
+    QTimer::singleShot(0, [&] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menu != nullptr);
+        CHECK(menu->objectName() == "selectionMenu");
+        QMenu* to = menu->findChild<QMenu*>("moveToMenu");
+        REQUIRE(to != nullptr);
+        QMenu* upper = nullptr;
+        for (QAction* a : to->actions()) {
+            listed << a->text();
+            if (a->text() == "Upper") {
+                upper = a->menu();
+            }
+        }
+        REQUIRE(upper != nullptr);
+        for (QAction* a : upper->actions()) {
+            if (a->text() == "Parts") {
+                a->trigger();
+            }
+        }
+        menu->close();
+    });
+    const QPoint on = view->toScreen({10, 0}).toPoint();
+    REQUIRE(view->pickAt(on, false) == side);
+    QTest::mouseClick(view, Qt::RightButton, {}, on);
+    CHECK(listed.contains("Upper"));
+    const core::Sketch& s = doc.sketch();
+    for (core::Id l : square) {
+        CHECK(s.sublayerOf(l) == target);
+        CHECK(s.layerOf(s.line(l).p1) == s.layerOfSublayer(target));
+    }
+    CHECK(s.layerOf(other) == layer1);  // (not selected: stays)
+    CHECK(std::ranges::none_of(s.constraints(), [](const auto& c) {
+        return c.second.type == core::ConstraintType::HorizontalDistance;
+    }));  // (it tied the square to what stayed)
+    CHECK(said.contains("Upper"));
+    CHECK(said.contains("1 constraint"));
+    REQUIRE(s.fills().size() == 1);
+    CHECK(s.fills().begin()->second.layer == s.layerOfSublayer(target));  // (its outline went: it went too)
+    CHECK(view->selection().empty());
+
+    // Within a layer: Move To > New Sublayer, then back.
+    doc.setActiveLayer(layer1);
+    view->setSelection({other});
+    QTimer::singleShot(0, [&] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        REQUIRE(menu != nullptr);
+        QMenu* to = menu->findChild<QMenu*>("moveToMenu");
+        REQUIRE(to != nullptr);
+        for (QAction* a : to->actions()) {
+            if (a->menu() && a->text() != "Upper") {  // (this layer's)
+                for (QAction* b : a->menu()->actions()) {
+                    if (b->text() == "New Sublayer") {
+                        b->trigger();
+                    }
+                }
+            }
+        }
+        menu->close();
+    });
+    QTest::mouseClick(view, Qt::RightButton, {}, view->toScreen({50, 0}).toPoint());
+    const core::Id made = s.sublayerOf(other);
+    CHECK(s.layerOfSublayer(made) == layer1);
+    CHECK(s.sublayersOf(layer1).size() == 2);
+    CHECK(s.activeSublayer() == made);  // (the new one: edited)
+}

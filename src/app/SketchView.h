@@ -34,6 +34,7 @@
 #include <vector>
 
 class Document;
+class QMenu;
 class QPainter;
 
 // The sketch canvas. World coordinates are millimetres with +Y up; the view keeps a
@@ -129,6 +130,12 @@ public:
     void setHovered(core::Id id);
     void selectAll();
     void deleteSelection();
+    // The selection moved into a sublayer (of any layer: then what ties it to what stays, the
+    // constraints, is dropped; a fill whose outline all goes goes with it). Says what happened;
+    // false (and why, said) if it couldn't be.
+    bool moveSelectionTo(core::Id sublayer);
+    // A "Move To" submenu: each layer's sublayers (and a new one in each), for the selection.
+    void addMoveToMenu(QMenu* menu);
 
     // Performance overlay: paint rate, input rate and per-frame costs.
     void setShowStats(bool show);
@@ -291,6 +298,8 @@ private:
     void showDimensionMenu(core::Id id, QPoint at);
     // Right-click on what a plugin made: edit it (its form again), run it again, or make it plain.
     void showGeneratedMenu(core::Id generated, QPoint at);
+    // Right-click on what's selected: what can be done with the selection (move it to a sublayer).
+    void showSelectionMenu(QPoint at);
     QString suggestedParameterName(core::Id id) const;  // (radius1, length2, ...: not taken)
     QRectF measureExtent(bool presented) const;
     mutable std::mutex m_presentedMutex;
