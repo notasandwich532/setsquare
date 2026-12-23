@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <QDoubleSpinBox>
+#include <QImageReader>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
@@ -89,6 +90,29 @@ struct Fixture
 };
 
 }  // namespace
+
+TEST_CASE("WebP pictures (and TIFF) can be inserted: read, kept, drawn", "[image]")
+{
+    CHECK(QImageReader::supportedImageFormats().contains("webp"));  // (Qt's Image Formats module)
+    CHECK(QImageReader::supportedImageFormats().contains("tiff"));
+    QTemporaryDir dir;
+    QImage picture(40, 20, QImage::Format_RGB32);
+    for (int x = 0; x < 40; ++x) {
+        for (int y = 0; y < 20; ++y) {
+            picture.setPixelColor(x, y, x < 20 ? QColor(220, 30, 30) : QColor(30, 30, 220));
+        }
+    }
+    const QString path = dir.filePath(QStringLiteral("plan.webp"));
+    REQUIRE(picture.save(path, "webp", 100));
+    const core::Image im = images::load(path);
+    CHECK(im.pixelWidth == 40);
+    CHECK(im.pixelHeight == 20);
+    images::Cache cache;
+    const QImage& shown = cache.get(im, 40);
+    REQUIRE(!shown.isNull());
+    CHECK(shown.pixelColor(5, 10).red() > 150);
+    CHECK(shown.pixelColor(35, 10).blue() > 150);
+}
 
 TEST_CASE("Images are drawn under the sketch, not in presentation view", "[image]")
 {

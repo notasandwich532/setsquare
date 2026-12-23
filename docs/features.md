@@ -550,7 +550,8 @@ moving stops it: select that curve too.
 
 ### <img src="../icons/image.svg" width="24" alt=""> Image
 
-File → Insert Image adds a picture to draw over (like Fusion's canvas). It's kept in the drawing
+File → Insert Image adds a picture to draw over (like Fusion's canvas): PNG, JPEG, WebP, TIFF, GIF,
+BMP and more. It's kept in the drawing
 file but isn't part of the drawing: it isn't in presentation view or exports. Click an image (or
 its row in the Browser) to place it.
 

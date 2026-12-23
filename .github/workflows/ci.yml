@@ -21,6 +21,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.*'
+          modules: 'qtimageformats'  # (WebP, TIFF, ... pictures)
           cache: true
 
       - name: Point VCPKG_ROOT at the runner's vcpkg
