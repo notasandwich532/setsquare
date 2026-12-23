@@ -9,6 +9,7 @@
 
 #include <QImage>
 #include <QPointer>
+#include <QPolygonF>
 #include <QRect>
 
 class QCheckBox;
@@ -21,8 +22,10 @@ class QToolButton;
 
 // Trace Image: an image's picture traced into geometry (see trace::trace). Click an image (or
 // it's the one you right-clicked), then drag a box on it to trace only that part (else all of
-// it). Which pixels are traced: dark ones, light ones, or those near a colour (click the image to
-// pick it). The outline shows as it would be made; OK (Enter) makes it, in a new sublayer.
+// it): the box stays, bright green, and its sides, corners and middle drag to change it (Whole
+// Image in the panel: back to all of it). Which pixels are traced: dark ones, light ones, or those
+// near a colour (click the image to pick it). The outline shows as it would be made; OK (Enter)
+// makes it, in a new sublayer.
 class TraceTool : public Tool
 {
 public:
@@ -44,6 +47,24 @@ public:
     void setImage(core::Id image);
     QRect area() const { return m_area; }       // the picture's pixels (empty: all of it)
     void setArea(core::Vec2 a, core::Vec2 b);   // a box on the drawing (two opposite corners)
+    void wholeImage();                          // all of it again
+
+    // What of the box a press grabs (or a new box: on the image, off the box).
+    enum class Grab
+    {
+        None,
+        New,
+        Move,
+        Left,
+        Right,
+        Top,
+        Bottom,
+        TopLeft,
+        TopRight,
+        BottomLeft,
+        BottomRight,
+    };
+    Grab grabAt(QPointF screen) const;
     trace::Options options() const;
     const trace::Result& preview();  // (traced now, if a change is waiting)
     bool make();                     // what the preview shows, into the drawing
@@ -60,10 +81,16 @@ private:
     trace::Result m_result;
     bool m_stale = false;
 
-    bool m_pressed = false;
-    bool m_boxing = false;
-    core::Vec2 m_from, m_to;
+    // The box being dragged: what of it, from where (the picture's pixels), as it was then, as it is.
+    QPolygonF boxOnScreen(const QRectF& box) const;  // its corners: top left, top right, bottom right, bottom left
+    QRectF draggedBox(core::Vec2 world) const;
+    Grab m_grab = Grab::None;
+    Grab m_hover = Grab::None;
+    bool m_dragged = false;
+    core::Vec2 m_pressPicture;
+    core::Vec2 m_pressWorld;
     QPointF m_pressScreen;
+    QRectF m_startBox, m_box;
 
     QPointer<CommandPanel> m_panel;
     QTimer* m_timer = nullptr;

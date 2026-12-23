@@ -8,6 +8,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
@@ -23,8 +24,8 @@ using core::kNoId;
 
 namespace
 {
-const QColor kAccent(0x4d, 0xa3, 0xff);
-const QColor kClose(0x5c, 0xc9, 0x7b);  // (the preview: follows the edge closely)
+const QColor kBox(0x39, 0xff, 0x14);    // (the area: bright green, to stand out on any picture)
+const QColor kClose(0x4d, 0xa3, 0xff);  // (the preview: follows the edge closely)
 const QColor kNear(0xf2, 0xb3, 0x3d);   // (within the tolerance)
 const QColor kFar(0xe8, 0x61, 0x5c);    // (strays past it)
 
@@ -76,9 +77,19 @@ void TraceTool::activate()
     m_file = new QLabel;
     m_file->setObjectName(QStringLiteral("traceFile"));
     m_panel->addWidget(QObject::tr("Image"), m_file);
-    m_areaNote = new QLabel;
+    auto* areaRow = new QWidget;
+    auto* areaLayout = new QHBoxLayout(areaRow);
+    areaLayout->setContentsMargins(0, 0, 0, 0);
+    m_areaNote = new QLabel(areaRow);
     m_areaNote->setObjectName(QStringLiteral("traceArea"));
-    m_panel->addWidget(QObject::tr("Area"), m_areaNote);
+    auto* whole = new QToolButton(areaRow);
+    whole->setObjectName(QStringLiteral("traceWholeImage"));
+    whole->setText(QObject::tr("Whole Image"));
+    whole->setToolTip(QObject::tr("Trace all of it again (drag a box on it for part)"));
+    areaLayout->addWidget(m_areaNote, 1);
+    areaLayout->addWidget(whole);
+    m_panel->addWidget(QObject::tr("Area"), areaRow);
+    QObject::connect(whole, &QToolButton::clicked, m_panel, [this] { wholeImage(); });
 
     m_pick = m_panel->addChoice(QObject::tr("Trace"), "tracePick",
                                 {QObject::tr("Dark parts"), QObject::tr("Light parts"), QObject::tr("A colour")});
@@ -267,6 +278,12 @@ void TraceTool::setArea(core::Vec2 a, core::Vec2 b)
     retrace();
 }
 
+void TraceTool::wholeImage()
+{
+    m_area = {};
+    retrace();
+}
+
 void TraceTool::pickColour(QColor colour)
 {
     if (!colour.isValid()) {
@@ -334,6 +351,79 @@ bool TraceTool::make()
     return true;
 }
 
+QPolygonF TraceTool::boxOnScreen(const QRectF& box) const
+{
+    const core::Image& im = doc().sketch().image(m_image);
+    QPolygonF quad;
+    for (const QPointF c : {box.topLeft(), box.topRight(), box.bottomRight(), box.bottomLeft()}) {
+        quad << view().toScreen(trace::toDrawing(im, m_picture, c.x(), c.y()));
+    }
+    return quad;
+}
+
+TraceTool::Grab TraceTool::grabAt(QPointF screen) const
+{
+    if (m_image == kNoId || m_picture.isNull() || m_area.isEmpty()) {
+        return Grab::None;
+    }
+    const QPolygonF q = boxOnScreen(QRectF(m_area));
+    auto near = [&](QPointF p, double reach) { return std::hypot(p.x() - screen.x(), p.y() - screen.y()) <= reach; };
+    auto toSide = [&](QPointF a, QPointF b) {
+        const QPointF d = b - a;
+        const double l2 = d.x() * d.x() + d.y() * d.y();
+        const double t = l2 > 0 ? std::clamp(((screen - a).x() * d.x() + (screen - a).y() * d.y()) / l2, 0.0, 1.0) : 0.0;
+        const QPointF on = a + d * t;
+        return std::hypot(on.x() - screen.x(), on.y() - screen.y());
+    };
+    // Corners first, then sides (a little way either side of them), then inside.
+    const Grab corners[4] = {Grab::TopLeft, Grab::TopRight, Grab::BottomRight, Grab::BottomLeft};
+    for (int k = 0; k < 4; ++k) {
+        if (near(q[k], 9)) {
+            return corners[k];
+        }
+    }
+    const Grab sides[4] = {Grab::Top, Grab::Right, Grab::Bottom, Grab::Left};
+    for (int k = 0; k < 4; ++k) {
+        if (toSide(q[k], q[(k + 1) % 4]) <= 6) {
+            return sides[k];
+        }
+    }
+    if (q.containsPoint(screen, Qt::OddEvenFill)) {
+        return Grab::Move;
+    }
+    return Grab::None;
+}
+
+QRectF TraceTool::draggedBox(core::Vec2 world) const
+{
+    const core::Image& im = doc().sketch().image(m_image);
+    const core::Vec2 now = trace::toPicture(im, m_picture, world);
+    const double dx = now.x - m_pressPicture.x, dy = now.y - m_pressPicture.y;
+    double x0 = m_startBox.left(), y0 = m_startBox.top(), x1 = m_startBox.right(), y1 = m_startBox.bottom();
+    switch (m_grab) {
+        case Grab::New:
+            x0 = m_pressPicture.x, y0 = m_pressPicture.y, x1 = now.x, y1 = now.y;
+            break;
+        case Grab::Move: {
+            // (Kept on the picture: it slides along its edge.)
+            const double mx = std::clamp(dx, -x0, m_picture.width() - x1), my = std::clamp(dy, -y0, m_picture.height() - y1);
+            x0 += mx, x1 += mx, y0 += my, y1 += my;
+            break;
+        }
+        case Grab::Left: x0 += dx; break;
+        case Grab::Right: x1 += dx; break;
+        case Grab::Top: y0 += dy; break;
+        case Grab::Bottom: y1 += dy; break;
+        case Grab::TopLeft: x0 += dx, y0 += dy; break;
+        case Grab::TopRight: x1 += dx, y0 += dy; break;
+        case Grab::BottomLeft: x0 += dx, y1 += dy; break;
+        case Grab::BottomRight: x1 += dx, y1 += dy; break;
+        case Grab::None: break;
+    }
+    return QRectF(QPointF(std::min(x0, x1), std::min(y0, y1)), QPointF(std::max(x0, x1), std::max(y0, y1)))
+        .intersected(QRectF(m_picture.rect()));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Input
 // ---------------------------------------------------------------------------------------------
@@ -344,57 +434,77 @@ void TraceTool::press(const ToolEvent& e)
         return;
     }
     const Id hit = view().imageAt(e.world);
-    if (m_image == kNoId || (hit != kNoId && hit != m_image && !doc().sketch().image(m_image).contains({e.world.x, e.world.y}))) {
-        if (hit != kNoId) {
-            setImage(hit);
+    const bool onOurs = m_image != kNoId && doc().sketch().image(m_image).contains({e.world.x, e.world.y});
+    Grab grab = grabAt(e.screen);
+    if (grab == Grab::None) {
+        if (!onOurs) {
+            if (hit != kNoId) {
+                setImage(hit);  // (another image: that one)
+            }
+            return;
         }
-        return;
+        grab = Grab::New;
     }
-    m_pressed = true;
-    m_boxing = false;
-    m_from = m_to = e.world;
+    m_grab = grab;
+    m_dragged = false;
+    m_pressWorld = e.world;
     m_pressScreen = e.screen;
+    m_pressPicture = trace::toPicture(doc().sketch().image(m_image), m_picture, e.world);
+    m_startBox = m_box = QRectF(m_area);
 }
 
 void TraceTool::move(const ToolEvent& e)
 {
-    if (m_pressed) {
-        m_to = e.world;
-        const QPointF d = e.screen - m_pressScreen;
-        if (!m_boxing && std::hypot(d.x(), d.y()) >= 4.0) {
-            m_boxing = true;
+    if (m_grab == Grab::None) {
+        const Grab hover = grabAt(e.screen);
+        if (hover != m_hover) {
+            m_hover = hover;
+            refresh();
         }
+        return;
+    }
+    const QPointF d = e.screen - m_pressScreen;
+    if (!m_dragged && std::hypot(d.x(), d.y()) >= 4.0) {
+        m_dragged = true;
+    }
+    if (m_dragged) {
+        m_box = draggedBox(e.world);
         refresh();
     }
 }
 
 void TraceTool::release(const ToolEvent& e)
 {
-    if (e.button != Qt::LeftButton || !m_pressed) {
+    if (e.button != Qt::LeftButton || m_grab == Grab::None) {
         return;
     }
-    m_pressed = false;
-    if (m_boxing) {
-        m_boxing = false;
-        setArea(m_from, e.world);
+    const QRectF box = m_dragged ? draggedBox(e.world) : QRectF();  // (while it's known what was grabbed)
+    const Grab grab = std::exchange(m_grab, Grab::None);
+    if (m_dragged) {
+        m_dragged = false;
+        const QRect area = box.toAlignedRect().intersected(m_picture.rect());
+        if (area.width() >= 2 && area.height() >= 2) {
+            m_area = area;  // (the box stays: drag its sides, corners or middle to change it)
+            retrace();
+        }
+        else {
+            refresh();
+        }
         return;
     }
-    // A click: in colour mode, that colour.
-    if (m_pick->currentIndex() == 2 && m_image != kNoId) {
+    // A click (on the image, not dragged): in colour mode, that colour.
+    if ((grab == Grab::New || grab == Grab::Move) && m_pick->currentIndex() == 2 && m_image != kNoId) {
         pickColour(trace::colourAt(doc().sketch().image(m_image), m_picture, e.world));
     }
 }
 
 bool TraceTool::cancel()
 {
-    if (m_pressed) {
-        m_pressed = m_boxing = false;
+    // (Only a drag going on is backed out of: the box stays, Whole Image in the panel clears it.)
+    if (m_grab != Grab::None) {
+        m_grab = Grab::None;
+        m_dragged = false;
         refresh();
-        return true;
-    }
-    if (!m_area.isEmpty()) {
-        m_area = {};  // (back to all of it)
-        retrace();
         return true;
     }
     return false;
@@ -414,28 +524,12 @@ void TraceTool::paintOverlay(QPainter& painter)
     if (m_image == kNoId || m_picture.isNull() || !doc().sketch().hasImage(m_image)) {
         return;
     }
-    const core::Image& im = doc().sketch().image(m_image);
-    auto onScreen = [&](double px, double py) { return view().toScreen(trace::toDrawing(im, m_picture, px, py)); };
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing);
-    // The area: being dragged out, or chosen.
-    QRect area = m_area;
-    if (m_boxing) {
-        area = trace::areaOf(im, m_picture, m_from, m_to);
-    }
-    if (!area.isEmpty()) {
-        QPolygonF box;
-        for (const QPoint c : {area.topLeft(), QPoint(area.right() + 1, area.top()), QPoint(area.right() + 1, area.bottom() + 1),
-                               QPoint(area.left(), area.bottom() + 1)}) {
-            box << onScreen(c.x(), c.y());
-        }
-        painter.setPen(QPen(kAccent, 1.5, Qt::DashLine));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawPolygon(box);
-    }
-    // What it would make, each piece coloured by how closely it follows the edge: green within
-    // half the tolerance, amber within it, red past it.
-    if (!m_boxing) {
+    const bool dragging = m_grab != Grab::None && m_dragged;
+    // What it would make, each piece coloured by how closely it follows the edge: blue within
+    // half the tolerance, amber within it, red past it. (Not while the box is being dragged.)
+    if (!dragging) {
         QPainterPath close, near, far;
         for (const trace::Drawn& d : trace::drawn(m_result, options().tolerance)) {
             if (d.points.empty()) {
@@ -453,6 +547,32 @@ void TraceTool::paintOverlay(QPainter& painter)
         painter.drawPath(near);
         painter.setPen(QPen(kFar, 1.8));
         painter.drawPath(far);
+    }
+    // The area: bright green, with handles on its corners and sides; the picture outside it dimmed.
+    const QRectF box = dragging ? m_box : QRectF(m_area);
+    if (!box.isEmpty()) {
+        const QPolygonF quad = boxOnScreen(box);
+        QPainterPath outside;
+        outside.addPolygon(boxOnScreen(QRectF(m_picture.rect())));
+        outside.addPolygon(quad);
+        outside.setFillRule(Qt::OddEvenFill);
+        painter.fillPath(outside, QColor(0, 0, 0, 90));
+        painter.setPen(QPen(kBox, 2.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPolygon(quad);
+        const Grab corners[4] = {Grab::TopLeft, Grab::TopRight, Grab::BottomRight, Grab::BottomLeft};
+        const Grab sides[4] = {Grab::Top, Grab::Right, Grab::Bottom, Grab::Left};
+        const Grab active = m_grab != Grab::None ? m_grab : m_hover;
+        auto handle = [&](QPointF at, bool lit) {
+            const double r = lit ? 5.5 : 4.0;
+            painter.setPen(QPen(QColor(0, 0, 0, 160), 1.0));
+            painter.setBrush(lit ? QColor(Qt::white) : kBox);
+            painter.drawRect(QRectF(at.x() - r, at.y() - r, 2 * r, 2 * r));
+        };
+        for (int k = 0; k < 4; ++k) {
+            handle(quad[k], active == corners[k]);
+            handle((quad[k] + quad[(k + 1) % 4]) / 2, active == sides[k]);
+        }
     }
     painter.restore();
 }

@@ -193,6 +193,13 @@ TEST_CASE("Trace: rounded corners are arcs between lines, ending where the lines
             CHECK(std::hypot(p.x - a->center.x, p.y - a->center.y) == Approx(a->radius).epsilon(1e-9));
         }
     }
+    // None the long way round (an arc drawn round the far side of its circle: a huge loop).
+    for (const trace::Drawn& d : trace::drawn(r, 1.0)) {
+        for (Vec2 p : d.points) {
+            CHECK(std::abs(p.x) < 11.1);
+            CHECK(std::abs(p.y) < 6.1);
+        }
+    }
     // Each piece starts where the one before ends.
     REQUIRE(r.outlines.size() == 1);
     const auto& pieces = r.outlines[0].pieces;
@@ -334,4 +341,61 @@ TEST_CASE("Trace: the threshold found from the picture; gaps closed if asked", "
     const trace::Result closed = trace::trace(gap, trace::decode(gap), {}, g);
     CHECK(closed.outlines.size() == 1);
     CHECK(closed.lines == 4);
+}
+
+TEST_CASE("Trace Image tool: the box stays, and its sides and middle drag; Whole Image clears it", "[trace]")
+{
+    Fixture f;
+    f.view.setTool(ToolKind::Trace);
+    auto* tool = dynamic_cast<TraceTool*>(f.view.tool());
+    REQUIRE(tool != nullptr);
+    auto drag = [&](Vec2 from, Vec2 to) {
+        const QPoint a = f.view.toScreen(from).toPoint(), b = f.view.toScreen(to).toPoint();
+        QTest::mousePress(&f.view, Qt::LeftButton, {}, a);
+        QTest::mouseMove(&f.view, (a + b) / 2);
+        QTest::mouseMove(&f.view, b);
+        QTest::mouseRelease(&f.view, Qt::LeftButton, {}, b);
+    };
+    // A box round the disc: (-17, 7) to (-3, -7) on the drawing: pixels (30, 80) to (170, 220).
+    drag({-17, 7}, {-3, -7});
+    const QRect first = tool->area();
+    CHECK(std::abs(first.left() - 30) <= 1);
+    CHECK(std::abs(first.right() + 1 - 170) <= 1);
+    // Its right side dragged out to take in the rectangle: wider, the left where it was.
+    CHECK(tool->grabAt(f.view.toScreen({-3, 0})) == TraceTool::Grab::Right);
+    drag({-3, 0}, {17.5, 0});
+    CHECK(tool->area().left() == first.left());
+    CHECK(std::abs(tool->area().right() + 1 - 375) <= 1);
+    CHECK(tool->preview().lines == 4);
+    // Its middle dragged: moved, the same size.
+    const QRect wide = tool->area();
+    CHECK(tool->grabAt(f.view.toScreen({0, 0})) == TraceTool::Grab::Move);
+    drag({0, 0}, {0, 1});
+    CHECK(tool->area().size() == wide.size());
+    CHECK(tool->area().top() == wide.top() - 10);
+    // A right-click (or Esc) doesn't lose it; Whole Image does.
+    QTest::mouseClick(&f.view, Qt::RightButton, {}, f.view.toScreen({30, 0}).toPoint());
+    CHECK(!tool->area().isEmpty());
+    tool->wholeImage();
+    CHECK(tool->area().isEmpty());
+}
+
+TEST_CASE("Trace: where the box cuts through a shape, its edge isn't traced", "[trace]")
+{
+    Fixture f;
+    const QImage picture = trace::decode(f.im());
+    // Through the middle of the disc (centre (-10, 0) on the drawing): its right half, cut along x = -10.
+    const QRect half = trace::areaOf(f.im(), picture, {-10, 10}, {-1, -10});
+    const trace::Result r = trace::trace(f.im(), picture, half, trace::Options{});
+    CHECK(r.lines == 0);  // (nothing along the cut)
+    REQUIRE(r.outlines.size() == 1);
+    CHECK(r.outlines[0].open);
+    CHECK(r.arcs >= 1);
+    for (const trace::Piece* a : ofKind(r, trace::Piece::Kind::Arc)) {
+        CHECK(a->radius == Approx(6).margin(0.05));
+    }
+    CHECK(r.insides.empty());  // (nothing closed to fill)
+    // Made: the arc(s), ending on points of their own at the cut, unfilled.
+    REQUIRE(f.view.tryEdit("trace", [&](Editor& ed) { trace::add(ed, r, Qt::black); }));
+    CHECK(f.doc.sketch().fills().empty());
 }

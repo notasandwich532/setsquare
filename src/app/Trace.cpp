@@ -18,6 +18,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <tuple>
 
 namespace trace
 {
@@ -427,6 +428,7 @@ void refineOnBisector(const std::vector<Vec2>& pts, Vec2 s, Vec2 e, Vec2& c, dou
     Vec2 n{-(e.y - s.y), e.x - s.x};
     n = mul(n, 1 / len(n));
     double t = dot(sub(c, mid), n);
+    const double startT = t;
     for (int it = 0; it < 10; ++it) {
         const Vec2 cc = add(mid, mul(n, t));
         const double rr = dist(s, cc);
@@ -450,6 +452,12 @@ void refineOnBisector(const std::vector<Vec2>& pts, Vec2 s, Vec2 e, Vec2& c, dou
         if (std::abs(step) < 1e-9) {
             break;
         }
+    }
+    // (Points nearly in line give it nothing to hold on to: it can run off to a vast circle. Then
+    // where it started, which is nearer.)
+    const double chord = dist(s, e);
+    if (!std::isfinite(t) || std::abs(t) > 50 * chord + std::abs(startT)) {
+        t = startT;
     }
     c = add(mid, mul(n, t));
     r = dist(s, c);
@@ -480,7 +488,8 @@ ArcFit fitArc(const std::vector<Vec2>& pts, double tol, double maxRadius)
         n = mul(n, 1 / len(n));
         c = add(mid, mul(n, dot(sub(c, mid), n)));
         refineOnBisector(pts, s, e, c, r, 0.5 * tol);  // (then to the points' real distances)
-        if (!(r <= maxRadius)) {
+        // (Nor one smaller than a couple of pixels: a curl of the picture's noise, not a shape.)
+        if (!(r <= maxRadius) || r < std::max(2.0, 2 * tol)) {
             return a;
         }
     }
@@ -877,6 +886,10 @@ void settleJoints(std::vector<Draft>& pieces, double tol, double maxRadius)
             s = {false, {}, 0, at, way, true};
         }
     }
+    std::vector<Vec2> firstWas(n);  // (each piece's start, as it was: to put back)
+    for (size_t k = 0; k < n; ++k) {
+        firstWas[k] = pieces[k].pts.front();
+    }
     auto onLine = [](const Shape& l, Vec2 p) { return add(l.at, mul(l.way, dot(sub(p, l.at), l.way))); };
     for (size_t k = 0; k < n; ++k) {
         Draft& a = pieces[k];
@@ -926,7 +939,17 @@ void settleJoints(std::vector<Draft>& pieces, double tol, double maxRadius)
                 }
             }
         }
-        if (joint && dist(*joint, old) <= 10 * tol + 2.0) {
+        // (Only onto the traced edge: on a noisy one, the shapes can meet somewhere off it.)
+        auto onEdge = [&](Vec2 p) {  // (to the edge through the points: they can be a few pixels apart)
+            double nearest = 1e300;
+            for (const Draft* d : {&a, &b}) {
+                for (size_t i = 0; i + 1 < d->pts.size(); ++i) {
+                    nearest = std::min(nearest, toSegment(p, d->pts[i], d->pts[i + 1]));
+                }
+            }
+            return nearest <= 1.5 * tol;
+        };
+        if (joint && dist(*joint, old) <= 10 * tol + 2.0 && onEdge(*joint)) {
             a.pts.back() = *joint;
             b.pts.front() = *joint;
             if (a.kind == Piece::Kind::Spline && !a.through.empty()) {
@@ -937,8 +960,140 @@ void settleJoints(std::vector<Draft>& pieces, double tol, double maxRadius)
             }
         }
     }
-    // Each arc through its (perhaps moved) ends: its centre where its circle's was, moved onto their
-    // perpendicular bisector.
+    // A line or arc that no longer follows its points between its (moved) ends (on a noisy edge,
+    // its neighbour's shape can move one sideways): its ends as they were. (Points past its new ends
+    // are its neighbour's now: not counted.)
+    auto follows = [&](const Draft& d, const Shape& s, Vec2 frontWas, Vec2 backWas) {
+        const Vec2 front = d.pts.front(), back = d.pts.back();
+        const double l = dist(front, back);
+        // (Its joints moved past each other: turned round, it'd cross its neighbours.)
+        if (d.kind != Piece::Kind::Spline && (l < 1e-9 || dot(sub(back, front), sub(backWas, frontWas)) <= 0)) {
+            return dist(front, frontWas) < 1e-12 && dist(back, backWas) < 1e-12;
+        }
+        if (l < 1e-9) {
+            return true;
+        }
+        if (d.kind == Piece::Kind::Line) {
+            const Vec2 u = mul(sub(back, front), 1 / l);
+            for (Vec2 p : d.pts) {
+                const double t = dot(sub(p, front), u);
+                if (t >= 0 && t <= l && std::abs(cross(u, sub(p, front))) > 2 * tol) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (d.kind != Piece::Kind::Arc || !s.known) {
+            return true;
+        }
+        const Vec2 mid = mul(add(front, back), 0.5);
+        Vec2 nrm{-(back.y - front.y), back.x - front.x};
+        nrm = mul(nrm, 1 / len(nrm));
+        const Vec2 c = add(mid, mul(nrm, dot(sub(s.c, mid), nrm)));
+        const double r = dist(front, c);
+        bool oneWay = true;
+        const double way = sweepAbout(d.pts, c, oneWay) >= 0 ? 1.0 : -1.0;
+        const double twoPi = 2 * std::numbers::pi;
+        auto from = [&](Vec2 p) {  // (how far round from its start, its way)
+            const double a = way * (std::atan2(p.y - c.y, p.x - c.x) - std::atan2(front.y - c.y, front.x - c.x));
+            return std::fmod(std::fmod(a, twoPi) + twoPi, twoPi);
+        };
+        const double span = from(back);
+        for (Vec2 p : d.pts) {
+            if (from(p) <= span && std::abs(dist(p, c) - r) > 2 * tol) {
+                return false;
+            }
+        }
+        return true;
+    };
+    for (int pass = 0; pass < 3; ++pass) {
+        bool reverted = false;
+        for (size_t k = 0; k < n; ++k) {
+            Draft& d = pieces[k];
+            if (follows(d, shapes[k], firstWas[k], firstWas[(k + 1) % n])) {
+                continue;
+            }
+            Draft& before = pieces[(k + n - 1) % n];
+            Draft& after = pieces[(k + 1) % n];
+            for (auto [mine, theirs, was] : {std::tuple{&d.pts.front(), &before.pts.back(), firstWas[k]},
+                                             std::tuple{&d.pts.back(), &after.pts.front(), firstWas[(k + 1) % n]}}) {
+                if (dist(*mine, was) > 1e-12) {
+                    *mine = was;
+                    *theirs = was;
+                    reverted = true;
+                }
+            }
+        }
+        if (!reverted) {
+            break;
+        }
+    }
+    // The edge's points past a piece's (moved) ends handed to the piece beside it, which covers them
+    // now (they're measured against it).
+    {
+        auto side = [&](const Draft& d, const Shape& s, Vec2 p) {  // (-1 before its start, 1 past its end, 0 on it)
+            const Vec2 front = d.pts.front(), back = d.pts.back();
+            const double l = dist(front, back);
+            if (l < 1e-9) {
+                return 0;
+            }
+            if (d.kind == Piece::Kind::Line) {
+                const double t = dot(sub(p, front), mul(sub(back, front), 1 / l));
+                return t < -1e-9 ? -1 : t > l + 1e-9 ? 1 : 0;
+            }
+            if (d.kind != Piece::Kind::Arc || !s.known) {
+                return 0;  // (splines: kept as they are)
+            }
+            // How far round from its start (its way): past its end, nearer its end or its start.
+            const Vec2 mid = mul(add(front, back), 0.5);
+            Vec2 nrm{-(back.y - front.y), back.x - front.x};
+            nrm = mul(nrm, 1 / len(nrm));
+            const Vec2 c = add(mid, mul(nrm, dot(sub(s.c, mid), nrm)));
+            bool oneWay = true;
+            const double way = sweepAbout(d.pts, c, oneWay) >= 0 ? 1.0 : -1.0;
+            const double twoPi = 2 * std::numbers::pi;
+            auto from = [&](Vec2 q) {
+                const double a = way * (std::atan2(q.y - c.y, q.x - c.x) - std::atan2(front.y - c.y, front.x - c.x));
+                return std::fmod(std::fmod(a, twoPi) + twoPi, twoPi);
+            };
+            const double span = from(back), at = from(p);
+            if (at <= span + 1e-9) {
+                return 0;
+            }
+            return at - span < twoPi - at ? 1 : -1;
+        };
+        std::vector<std::vector<Vec2>> kept(n), toNext(n), toPrev(n);
+        for (size_t k = 0; k < n; ++k) {
+            const Draft& d = pieces[k];
+            for (size_t i = 0; i < d.pts.size(); ++i) {
+                const int where = (i == 0 || i + 1 == d.pts.size()) ? 0 : side(d, shapes[k], d.pts[i]);
+                (where < 0 ? toPrev[k] : where > 0 ? toNext[k] : kept[k]).push_back(d.pts[i]);
+            }
+        }
+        for (size_t k = 0; k < n; ++k) {
+            const std::vector<Vec2>& fromPrev = toNext[(k + n - 1) % n];  // (go just after its start)
+            const std::vector<Vec2>& fromNext = toPrev[(k + 1) % n];      // (just before its end)
+            std::vector<Vec2> pts;
+            pts.push_back(kept[k].front());
+            pts.insert(pts.end(), fromPrev.begin(), fromPrev.end());
+            pts.insert(pts.end(), kept[k].begin() + 1, kept[k].end() - 1);
+            pts.insert(pts.end(), fromNext.begin(), fromNext.end());
+            pts.push_back(kept[k].back());
+            if (kept[k].size() == 1) {
+                pts.pop_back();
+            }
+            pieces[k].pts = std::move(pts);
+        }
+    }
+    for (Draft& d : pieces) {  // (splines' through points end where they do)
+        if (d.kind == Piece::Kind::Spline && !d.through.empty()) {
+            d.through.front() = d.pts.front();
+            d.through.back() = d.pts.back();
+        }
+    }
+    // Each arc through its (perhaps moved) ends: its centre where its circle's was, or where it was
+    // fitted (whichever then follows its points better), moved onto their perpendicular bisector,
+    // and fitted to them from there.
     for (size_t k = 0; k < n; ++k) {
         Draft& d = pieces[k];
         if (d.kind != Piece::Kind::Arc || !shapes[k].known) {
@@ -951,7 +1106,25 @@ void settleJoints(std::vector<Draft>& pieces, double tol, double maxRadius)
         const Vec2 mid = mul(add(s, e), 0.5);
         Vec2 nrm{-(e.y - s.y), e.x - s.x};
         nrm = mul(nrm, 1 / len(nrm));
-        d.center = add(mid, mul(nrm, dot(sub(shapes[k].c, mid), nrm)));
+        double best = 1e300;
+        Vec2 bestCentre = d.center;
+        for (Vec2 guess : {shapes[k].c, d.center}) {
+            Vec2 c = add(mid, mul(nrm, dot(sub(guess, mid), nrm)));
+            double r = dist(s, c);
+            refineOnBisector(d.pts, s, e, c, r, 0.5 * tol);
+            if (!(r <= maxRadius)) {
+                continue;
+            }
+            double worst = 0;
+            for (Vec2 p : d.pts) {
+                worst = std::max(worst, std::abs(dist(p, c) - r));
+            }
+            if (worst < best) {
+                best = worst;
+                bestCentre = c;
+            }
+        }
+        d.center = bestCentre;
         d.radius = dist(s, d.center);
     }
 }
@@ -1258,8 +1431,6 @@ Vec2 toDrawing(const core::Image& image, const QImage& picture, double px, doubl
     return {p.x, p.y};
 }
 
-namespace
-{
 Vec2 toPicture(const core::Image& image, const QImage& picture, Vec2 at)
 {
     const core::Point f = image.fractions({at.x, at.y});
@@ -1267,7 +1438,6 @@ Vec2 toPicture(const core::Image& image, const QImage& picture, Vec2 at)
     const double fy = image.flipV ? f.y : 1 - f.y;
     return {fx * picture.width(), fy * picture.height()};
 }
-}  // namespace
 
 QRect areaOf(const core::Image& image, const QImage& picture, Vec2 a, Vec2 b)
 {
@@ -1396,54 +1566,98 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
         if (segs.empty()) {
             continue;
         }
-        Outline outline;
-        outline.hole = path->sign == '-';
-        for (const Draft& d : fit(segs, options, maxRadius, edge)) {
-            Piece piece;
-            piece.kind = d.kind;
-            piece.error = pieceError(d, sumSq, count);
-            result.worst = std::max(result.worst, piece.error);
-            const Vec2 s = d.pts.front(), e = d.pts.back();
-            switch (d.kind) {
-                case Piece::Kind::Line:
-                    piece.points = {world(s), world(e)};
-                    ++result.lines;
-                    break;
-                case Piece::Kind::Circle:
-                    piece.center = world(d.center);
-                    piece.radius = d.radius * perPixel;
-                    ++result.circles;
-                    break;
-                case Piece::Kind::Arc: {
-                    piece.center = world(d.center);
-                    piece.radius = d.radius * perPixel;
-                    piece.points = {world(s), world(e)};
-                    // Counter-clockwise on the drawing from the outline's start of it to its end, or
-                    // the other way (the picture's y is down, and the image may be mirrored).
-                    const Vec2 mid = world(d.pts[d.pts.size() / 2]);
-                    const double a0 = std::atan2(piece.points[0].y - piece.center.y, piece.points[0].x - piece.center.x);
-                    const double a1 = std::atan2(piece.points[1].y - piece.center.y, piece.points[1].x - piece.center.x);
-                    const double am = std::atan2(mid.y - piece.center.y, mid.x - piece.center.x);
-                    const double twoPi = 2 * std::numbers::pi;
-                    auto ccw = [&](double from, double to) { return std::fmod(std::fmod(to - from, twoPi) + twoPi, twoPi); };
-                    piece.reversed = ccw(a0, am) > ccw(a0, a1);
-                    ++result.arcs;
-                    break;
-                }
-                case Piece::Kind::Spline:
-                    for (Vec2 p : d.through) {
-                        piece.points.push_back(world(p));
-                    }
-                    piece.closed = d.closed;
-                    ++result.splines;
-                    break;
+        // What runs along the edge of the area traced (or of the picture) is where it was cut, not
+        // the picture's: left out, the outline open there (in pieces, if it's cut more than once).
+        const std::vector<Draft> drafts = fit(segs, options, maxRadius, edge);
+        const double x0 = area.left(), x1 = area.left() + area.width(), y0 = area.top(), y1 = area.top() + area.height();
+        auto onEdge = [&](const Draft& d) {
+            if (d.kind != Piece::Kind::Line) {
+                return false;
             }
-            outline.pieces.push_back(std::move(piece));
+            const Vec2 a = d.pts.front(), b = d.pts.back();
+            const double near = 0.75;
+            return (std::abs(a.x - x0) < near && std::abs(b.x - x0) < near) || (std::abs(a.x - x1) < near && std::abs(b.x - x1) < near)
+                || (std::abs(a.y - y0) < near && std::abs(b.y - y0) < near) || (std::abs(a.y - y1) < near && std::abs(b.y - y1) < near);
+        };
+        std::vector<std::vector<const Draft*>> chains;
+        bool cut = false;
+        {
+            const size_t n = drafts.size();
+            size_t start = 0;
+            for (size_t k = 0; k < n; ++k) {
+                if (onEdge(drafts[k])) {
+                    cut = true;
+                    start = (k + 1) % n;  // (just after one: no chain runs round past the start)
+                }
+            }
+            std::vector<const Draft*> chain;
+            for (size_t k = 0; k < n; ++k) {
+                const Draft& d = drafts[(start + k) % n];
+                if (cut && onEdge(d)) {
+                    if (!chain.empty()) {
+                        chains.push_back(std::move(chain));
+                        chain.clear();
+                    }
+                    continue;
+                }
+                chain.push_back(&d);
+            }
+            if (!chain.empty()) {
+                chains.push_back(std::move(chain));
+            }
         }
-        result.outlines.push_back(std::move(outline));
+        for (const auto& chain : chains) {
+            Outline outline;
+            outline.hole = path->sign == '-';
+            outline.open = cut;
+            for (const Draft* dp : chain) {
+                const Draft& d = *dp;
+                Piece piece;
+                piece.kind = d.kind;
+                piece.error = pieceError(d, sumSq, count);
+                result.worst = std::max(result.worst, piece.error);
+                const Vec2 s = d.pts.front(), e = d.pts.back();
+                switch (d.kind) {
+                    case Piece::Kind::Line:
+                        piece.points = {world(s), world(e)};
+                        ++result.lines;
+                        break;
+                    case Piece::Kind::Circle:
+                        piece.center = world(d.center);
+                        piece.radius = d.radius * perPixel;
+                        ++result.circles;
+                        break;
+                    case Piece::Kind::Arc: {
+                        piece.center = world(d.center);
+                        piece.radius = d.radius * perPixel;
+                        piece.points = {world(s), world(e)};
+                        // Counter-clockwise on the drawing from the outline's start of it to its end, or
+                        // the other way: the way its points turn round its centre (not where one point of
+                        // it is: on a flat arc, a point a hair off it can be on the far side), on the
+                        // drawing the other way round (the picture's y runs down), again if mirrored.
+                        bool oneWay = true;
+                        const double turn = sweepAbout(d.pts, d.center, oneWay);
+                        const bool mirrored = image.flipH != image.flipV;
+                        piece.reversed = (turn > 0) != mirrored;
+                        ++result.arcs;
+                        break;
+                    }
+                    case Piece::Kind::Spline:
+                        for (Vec2 p : d.through) {
+                            piece.points.push_back(world(p));
+                        }
+                        piece.closed = d.closed && !cut;
+                        ++result.splines;
+                        break;
+                }
+                outline.pieces.push_back(std::move(piece));
+            }
+            result.outlines.push_back(std::move(outline));
+        }
 
-        // An area (not a hole): a point inside it, clear of its holes, to fill it from.
-        if (path->sign == '+') {
+        // An area (not a hole, nor cut: then nothing closes it): a point inside it, clear of its
+        // holes, to fill it from.
+        if (path->sign == '+' && !cut) {
             std::vector<std::vector<Vec2>> holes;
             for (potrace_path_t* child = path->childlist; child; child = child->sibling) {
                 holes.push_back(polygonOf(segsOf(child->curve, toPixels)));
@@ -1522,16 +1736,24 @@ core::Id add(Editor& ed, const Result& result, const QColor& fill)
             }
             continue;
         }
-        // Each piece from its joint with the one before to its joint with the next (shared points).
+        // Each piece from its joint with the one before to its joint with the next (shared points);
+        // open, the last's end a point of its own.
         const size_t n = o.pieces.size();
+        if (n == 0) {
+            continue;
+        }
         std::vector<core::Id> joint(n);
         for (size_t i = 0; i < n; ++i) {
             const Vec2 v = o.pieces[i].points.front();
             joint[i] = ed.point(v.x, v.y);
         }
+        if (o.open) {
+            const Vec2 v = o.pieces.back().points.back();
+            joint.push_back(ed.point(v.x, v.y));
+        }
         for (size_t i = 0; i < n; ++i) {
             const Piece& p = o.pieces[i];
-            const core::Id a = joint[i], b = joint[(i + 1) % n];
+            const core::Id a = joint[i], b = joint[(i + 1) % joint.size()];
             switch (p.kind) {
                 case Piece::Kind::Line: ed.line(a, b); break;
                 case Piece::Kind::Arc: {

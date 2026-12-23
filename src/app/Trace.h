@@ -63,11 +63,12 @@ struct Piece
     double error = 0.0;     // pixels: the furthest the traced edge is from it
 };
 
-// A closed outline: each piece ends where the next starts.
+// An outline: each piece ends where the next starts (closed: the last where the first starts).
 struct Outline
 {
     std::vector<Piece> pieces;
     bool hole = false;  // (round a hole in an area)
+    bool open = false;  // (cut by the edge of the area traced: what ran along it isn't the picture's)
 };
 
 struct Result
@@ -98,8 +99,10 @@ QImage decode(const core::Image& image);
 // The pixels of the picture under a box on the drawing (two opposite corners), along the image's
 // own sides; empty if they miss it.
 QRect areaOf(const core::Image& image, const QImage& picture, core::Vec2 a, core::Vec2 b);
-// Where a pixel of the picture (corner coordinates: (0, 0) its top-left) is on the drawing.
+// Where a pixel of the picture (corner coordinates: (0, 0) its top-left) is on the drawing; and
+// back, where a place on the drawing is in the picture's pixels.
 core::Vec2 toDrawing(const core::Image& image, const QImage& picture, double px, double py);
+core::Vec2 toPicture(const core::Image& image, const QImage& picture, core::Vec2 at);
 // The colour of the picture at a place on the drawing (invalid off it).
 QColor colourAt(const core::Image& image, const QImage& picture, core::Vec2 at);
 

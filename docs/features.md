@@ -575,10 +575,13 @@ goes into a new sublayer, **Trace**, of the image's layer, filled with the trace
 like. Calibrate the image first and the geometry comes out at true size.
 
 Pick it on the toolbar (beside Insert Image) or from an image's row in the Browser (**Trace...**),
-then **drag a box on the image** to trace only that part (Esc: all of it again). The outline it
-would make shows as you change the settings, each piece coloured by how closely it follows the
-picture's edge (green: well within the tolerance, amber: within it, red: past it), and the panel
-says the furthest it strays and the average. **OK** (Enter) makes it.
+then **drag a box on the image** to trace only that part. The box stays, bright green: drag its
+corners or sides to resize it, or its middle to move it (**Whole Image** in the panel traces all of
+it again). Where the box cuts through a shape, its edge isn't traced: the outline is left open
+there (and unfilled). The outline it would make shows as you change the settings, each piece
+coloured by how closely it follows the picture's edge (blue: well within the tolerance, amber:
+within it, red: past it), and the panel says the furthest it strays and the average. **OK** (Enter)
+makes it.
 
 The edge is found between pixels (where the picture changes, not on the pixels' staircase), arcs
 are fitted to the points' real distances, and joints go where a line touches an arc: a 30 pixel
