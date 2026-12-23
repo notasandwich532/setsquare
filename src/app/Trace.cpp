@@ -2414,6 +2414,24 @@ int addPieces(Editor& ed, const Result& result, const QColor& fill, double level
         if (n == 0) {
             continue;
         }
+        // One piece all the way round, from its one joint back to it: an arc so is its circle; a
+        // spline, a closed one through its points; a line, nothing (it has no length).
+        if (n == 1 && !o.open) {
+            const Piece& p = o.pieces[0];
+            if (p.kind == Piece::Kind::Arc) {
+                ed.circle(ed.point(p.center.x, p.center.y), p.radius);
+            }
+            else if (p.kind == Piece::Kind::Spline) {
+                std::vector<core::Id> ids;
+                for (size_t k = 0; k + 1 < p.points.size(); ++k) {  // (the last is the first again)
+                    ids.push_back(ed.point(p.points[k].x, p.points[k].y));
+                }
+                if (ids.size() >= 3) {
+                    ed.spline(ids, p.control ? core::SplineKind::Control : core::SplineKind::Fit, true);
+                }
+            }
+            continue;
+        }
         std::vector<core::Id> joint(n);
         for (size_t i = 0; i < n; ++i) {
             const Vec2 v = o.pieces[i].points.front();

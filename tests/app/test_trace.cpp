@@ -406,6 +406,51 @@ TEST_CASE("Trace: where the box cuts through a shape, its edge isn't traced", "[
     CHECK(f.doc.sketch().fills().empty());
 }
 
+TEST_CASE("Trace: an outline of one piece all the way round is made (an arc: its circle), not refused", "[trace]")
+{
+    // (Seen on a busy photo: one arc from its one joint back round to it, which can't be an arc.)
+    Fixture f;
+    trace::Result r;
+    trace::Outline arc;
+    trace::Piece p;
+    p.kind = trace::Piece::Kind::Arc;
+    p.center = {20, 20};
+    p.radius = 3;
+    p.points = {{23, 20}, {23, 20}};
+    arc.pieces.push_back(p);
+    r.outlines.push_back(arc);
+    trace::Outline spline;
+    trace::Piece q;
+    q.kind = trace::Piece::Kind::Spline;
+    q.points = {{30, 0}, {34, 2}, {32, 5}, {29, 3}, {30, 0}};
+    spline.pieces.push_back(q);
+    r.outlines.push_back(spline);
+    trace::Outline line;  // (and a line from a point to itself: nothing)
+    trace::Piece l;
+    l.points = {{40, 0}, {40, 0}};
+    line.pieces.push_back(l);
+    r.outlines.push_back(line);
+    auto linesNow = [&] {
+        return std::ranges::count_if(f.doc.sketch().entities(), [](const auto& kv) { return kv.second.kind() == core::EntityKind::Line; });
+    };
+    const auto linesBefore = linesNow();
+    REQUIRE(f.view.tryEdit("trace", [&](Editor& ed) { trace::add(ed, r, QColor(), f.image, trace::Options{}); }));
+    const core::Sketch& s = f.doc.sketch();
+    int circles = 0, closed = 0;
+    for (const auto& [id, e] : s.entities()) {
+        if (const auto* c = std::get_if<core::Circle>(&e.geom)) {
+            ++circles;
+            CHECK(c->radius == Approx(3));
+        }
+        else if (const auto* sp = std::get_if<core::Spline>(&e.geom)) {
+            closed += sp->closed && sp->points.size() == 4;
+        }
+    }
+    CHECK(circles == 1);
+    CHECK(closed == 1);
+    CHECK(linesNow() == linesBefore);
+}
+
 TEST_CASE("Trace Image tool: recorded as one s.trace(...); its sublayer's Info in the Browser says how", "[trace]")
 {
     Fixture f;
