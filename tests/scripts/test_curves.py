@@ -100,6 +100,45 @@ s.line((15, -10), (15, 20))
 s.trim(sp, near=(25, 5))
 assert sp.start is not None and sp.end is not None
 healthy("trimmed spline")
+
+# A long spline trimmed short lets go of the points that only shaped what was cut away (more than
+# it needs being left behind, off the curve), keeping its shape exactly; cut in the middle, each
+# piece keeps its own.
+for kind, spare in (("control", 2), ("fit", 1)):
+    for middle in (False, True):
+        doc.new()
+        wave = [(4.0 * i, 6.0 * math.sin(i * 0.9)) for i in range(20)]
+        sp = s.spline(wave, kind=kind)
+        cut1 = s.line((10.3, -20), (10.3, 20))
+        if middle:
+            s.line((50.7, -20), (50.7, 20))
+        before = sp.length
+        s.trim(sp, near=(30, 6.0 * math.sin(7.5 * 0.9)) if middle else (60, 0))
+        pieces = [x for x in s.entities if type(x).__name__ == "Spline"]
+        assert len(pieces) == (2 if middle else 1), (kind, middle, pieces)
+        for piece in pieces:
+            xs = sorted((piece.start.x, piece.end.x))
+            inside = [p for p in piece.points if xs[0] < p.x < xs[1]]
+            # (The points on the piece, plus what shapes its ends: for a control spline the 3 after
+            # it's pinned, then the spare ones, either side; for a fit spline, the spare one.)
+            outside = len(piece.points) - len(inside)
+            limit = 2 * (spare + (2 if kind == "control" else 1))
+            assert outside <= limit, (kind, middle, len(piece.points), outside)
+        # (The rest gone, not left lying about: the lines' ends, the cuts, the pieces' points.)
+        held = {p.id for piece in pieces for p in piece.points}
+        assert len(held) < (20 if middle else 9), (kind, middle, len(held))  # (all 20, before)
+        assert len(s.points) == len(held | {p.id for x in pieces for p in (x.start, x.end)}) + 2 * len(s.lines), (kind, middle)
+        if not middle:
+            # The same curve as it was: what's kept and what the other way would keep add up to it.
+            kept = sp.length
+            doc.new()
+            sp = s.spline(wave, kind=kind)
+            s.line((10.3, -20), (10.3, 20))
+            s.trim(sp, near=(5, 0))
+            # (Lengths are measured numerically: the whole's and its two parts' agree to about 1e-8.)
+            assert isclose(sp.length + kept, before, rel_tol=1e-7), (kind, sp.length, kept, before)
+        healthy("long spline trimmed (%s)" % kind)
+
 doc.new()
 ring = s.spline([(50, 0), (60, 10), (70, 0), (60, -10)], closed=True)
 s.line((55, -20), (55, 20))

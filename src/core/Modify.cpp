@@ -403,8 +403,46 @@ std::pair<Id, Id> splineEnds(const Sketch& s, Id id)
                                                                           : std::pair{sp.end, sp.start};
 }
 
+// A piece of an open spline lets go of the points that no longer shape it (what was cut off's),
+// keeping its shape exactly. Each stretch of a fit spline (between two of its points) is shaped by
+// the points either side of it too: one more kept beyond each end. A control spline's stretch is
+// shaped by four of its points, and its first and last two stretches differently from the rest
+// (it's pinned to its ends): two more kept beyond each end, so the stretches left stay as they are.
+// The points let go of go, unless something else uses them.
+void tidySpline(Sketch& s, Id id)
+{
+    const Spline sp = s.spline(id);
+    const long n = static_cast<long>(sp.points.size());
+    if (!sp.isPiece() || sp.closed || n < (sp.kind == SplineKind::Fit ? 4 : 6)) {
+        return;
+    }
+    const std::vector<curve::Bezier> pieces = curve::splineBeziers(curve::splinePoints(s, sp), sp.kind, false);
+    const long spans = static_cast<long>(pieces.size());
+    const curve::Path whole = curve::Path::spline(pieces, false, 0.0, static_cast<double>(spans));
+    double u0 = whole.param(pos(s, sp.start)), u1 = whole.param(pos(s, sp.end));
+    if (u1 < u0) {
+        std::swap(u0, u1);
+    }
+    // The stretches it's on (an end just on a point between two: not the one past it).
+    const long j0 = std::clamp(static_cast<long>(std::floor(u0 + kParamEps)), 0L, spans - 1);
+    const long j1 = std::clamp(static_cast<long>(std::ceil(u1 - kParamEps)) - 1, j0, spans - 1);
+    const long lo = std::max(0L, sp.kind == SplineKind::Fit ? j0 - 1 : j0 - 2);
+    const long hi = std::min(n - 1, sp.kind == SplineKind::Fit ? j1 + 2 : j1 + 5);
+    if (lo == 0 && hi == n - 1) {
+        return;
+    }
+    Spline& mine = std::get<Spline>(s.entity(id).geom);
+    mine.points.assign(sp.points.begin() + lo, sp.points.begin() + hi + 1);
+    for (long i = 0; i < n; ++i) {
+        const Id p = sp.points[static_cast<size_t>(i)];
+        if ((i < lo || i > hi) && p != sp.start && p != sp.end) {
+            s.removeIfUnused(p);
+        }
+    }
+}
+
 // Moves one end of a spline (a whole one becomes a piece of itself). The old end goes if it was
-// only a piece's end (a spline's own points stay).
+// only a piece's end; the spline's own points that no longer shape it go too (tidySpline).
 void setSplineEnd(Sketch& s, Id id, bool last, Id point)
 {
     const auto [first, final] = splineEnds(s, id);
@@ -416,6 +454,7 @@ void setSplineEnd(Sketch& s, Id id, bool last, Id point)
     const Id old = last ? final : first;
     (sp.start == old ? sp.start : sp.end) = point;
     s.removeIfUnused(old);
+    tidySpline(s, id);
 }
 
 // Splits a spline at a crossing: `spline` keeps its first end..cut, the returned new piece (the
@@ -433,6 +472,9 @@ Id splitSpline(Sketch& s, Id spline, const Cut& cut)
     const Id added = s.addSpline(piece);
     s.entity(added).construction = s.entity(spline).construction;
     s.copyStroke(spline, added);
+    // (Each lets go of the other's points: the tail's first, so the points they share stay.)
+    tidySpline(s, added);
+    tidySpline(s, spline);
     return added;
 }
 
