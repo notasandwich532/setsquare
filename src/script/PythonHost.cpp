@@ -3801,6 +3801,9 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             if (!QFileInfo(file).isFile()) {
                 throw py::value_error("no plugin at " + path);
             }
+            if (QString why; !plugins::fits(plugins::read(file), &why)) {
+                throw py::value_error(why.toStdString());
+            }
             const script::RunResult r = script::runPlugin(file, o);
             if (!r.ok) {
                 throw py::value_error("the plugin " + path + " failed (see its output)");
@@ -4644,6 +4647,13 @@ std::optional<core::Affine> placement(const core::Sketch& s, const core::Generat
 
 RunResult runPlugin(const QString& path, const PluginOptions& options)
 {
+    if (QString why; !plugins::fits(plugins::read(path), &why)) {
+        RunResult r;  // (too new for this Setsquare: not run, it'd fail part way)
+        r.ok = false;
+        r.exitCode = 1;
+        r.error = why;
+        return r;
+    }
     if (!g_doc) {
         return runFile(path);
     }

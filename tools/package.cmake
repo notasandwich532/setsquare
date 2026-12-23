@@ -3,7 +3,9 @@
 #
 #   cmake --build --preset windows-msvc --target package_app
 #
-# which gives build/windows-msvc/package/Setsquare/ and build/windows-msvc/package/Setsquare.zip.
+# which gives build/windows-msvc/package/Setsquare/ and build/windows-msvc/package/Setsquare.zip, and
+# the plugins (plugins/*.py and their icons) in build/windows-msvc/package/plugins/, each a release
+# file of its own.
 #
 # In it: setsquare.exe and setsquare-cli.exe; Qt (its DLLs and plugins, put there by windeployqt);
 # the other DLLs the build uses (Python's, zlib, ...); the bundled Python (python/); Microsoft's C++
@@ -123,6 +125,9 @@ Needs 64-bit Windows 10 or 11.
 Drawings are .setsq files, saved wherever you choose. Text uses the fonts installed on this PC
 (a drawing from elsewhere keeps its letters' shapes, so it looks right even without its font).
 
+Plugins (a gear maker, a QR code maker, ...) are separate downloads on the same Releases page:
+save the .py (and its .svg icon, beside it) and pick it in Macros > Install Plugin....
+
 setsquare-cli.exe runs Python scripts on drawings without opening a window:
     setsquare-cli script.py
     setsquare-cli --open drawing.setsq -c \"print(s.dof)\"
@@ -144,3 +149,13 @@ endif()
 file(SIZE "${OUT}/Setsquare.zip" size)
 math(EXPR mb "${size} / 1048576")
 message(STATUS "Packaged: ${OUT}/Setsquare.zip (${mb} MB)")
+
+# The plugins (plugins/ in the source), each released as files of its own beside the zip: its .py
+# and its icon. Installed with Macros > Install Plugin... (an icon beside the .py goes with it).
+file(REMOVE_RECURSE "${OUT}/plugins")
+file(GLOB plugin_files "${SOURCE_DIR}/plugins/*.py" "${SOURCE_DIR}/plugins/*.svg" "${SOURCE_DIR}/plugins/*.png")
+if(plugin_files)
+    file(COPY ${plugin_files} DESTINATION "${OUT}/plugins")
+    list(LENGTH plugin_files count)
+    message(STATUS "Plugins: ${OUT}/plugins (${count} files, to attach to the release as they are)")
+endif()

@@ -16,6 +16,8 @@ add_library(drawdoc STATIC
 )
 target_include_directories(drawdoc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(drawdoc PUBLIC drawcore Qt6::Core Qt6::Gui Qt6::Svg)  # (Svg: the PDF export draws the SVG export)
+# The app's version (project() above), for what it says it is and plugins that need a newer one.
+target_compile_definitions(drawdoc PUBLIC SETSQUARE_VERSION="${PROJECT_VERSION}")
 setsquare_warnings(drawdoc)
 
 # Everything else except main() lives in a library so GUI tests can drive the real widgets.

@@ -123,3 +123,44 @@ TEST_CASE("Plugins: a header says what a script is; scanned by menu and name; in
     CHECK(plugins::install(from.filePath("gear.svg"), into.path(), &error).isEmpty());
     CHECK(error.contains(".py"));
 }
+
+TEST_CASE("Plugins: one that needs a newer Setsquare isn't installed or run, and says so", "[plugins]")
+{
+    QTemporaryDir from, into;
+    auto write = [](const QString& path, const QByteArray& text) {
+        QFile f(path);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write(text);
+    };
+    write(from.filePath("future.py"), "# name: Future\n# requires: 99.1\ns.point(1, 2)\n");
+    write(from.filePath("old.py"), "# name: Old\n# requires: 0.1\ns.point(1, 2)\n");
+    write(from.filePath("odd.py"), "# name: Odd\n# requires: soon\ns.point(1, 2)\n");
+
+    const plugins::Plugin future = plugins::read(from.filePath("future.py"));
+    CHECK(future.needs == "99.1");
+    QString why;
+    CHECK(!plugins::fits(future, &why));
+    CHECK(why.contains("99.1"));
+    CHECK(why.contains(plugins::appVersion()));
+    CHECK(plugins::fits(plugins::read(from.filePath("old.py"))));
+    CHECK(plugins::fits(plugins::read(from.filePath("odd.py"))));  // (unreadable: not held against it)
+    CHECK(!plugins::appVersion().isEmpty());
+
+    QString error;
+    CHECK(plugins::install(from.filePath("future.py"), into.path(), &error).isEmpty());
+    CHECK(error.contains("needs Setsquare 99.1"));
+    CHECK(!QFileInfo::exists(into.filePath("future.py")));
+    CHECK(!plugins::install(from.filePath("old.py"), into.path(), &error).isEmpty());
+
+    Document doc;
+    script::setDocument(&doc);
+    const auto points = [&] { return doc.sketch().entities().size(); };
+    const size_t before = points();
+    const script::RunResult r = script::runPlugin(from.filePath("future.py"), {});
+    CHECK(!r.ok);
+    CHECK(r.error.contains("needs Setsquare"));
+    CHECK(points() == before);  // (not run)
+    CHECK(script::runPlugin(from.filePath("old.py"), {}).ok);
+    CHECK(points() == before + 1);
+    script::setDocument(nullptr);
+}

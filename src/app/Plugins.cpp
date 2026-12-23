@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QTextStream>
+#include <QVersionNumber>
 
 #include <algorithm>
 
@@ -55,6 +56,10 @@ Plugin read(const QString& path)
                 p.icon = info.dir().filePath(value);
                 p.hasHeader = true;
             }
+            else if (key == QStringLiteral("requires")) {
+                p.needs = value;
+                p.hasHeader = true;
+            }
             else if (key == QStringLiteral("toolbar")) {
                 p.toolbar = QStringList{"yes", "true", "1", "on"}.contains(value.toLower());
                 p.hasHeader = true;
@@ -72,6 +77,27 @@ Plugin read(const QString& path)
         }
     }
     return p;
+}
+
+QString appVersion()
+{
+    return QStringLiteral(SETSQUARE_VERSION);
+}
+
+bool fits(const Plugin& plugin, QString* why)
+{
+    if (plugin.needs.isEmpty()) {
+        return true;
+    }
+    const QVersionNumber needed = QVersionNumber::fromString(plugin.needs);
+    if (needed.isNull() || QVersionNumber::fromString(appVersion()) >= needed) {
+        return true;  // (one it can't read: not held against it)
+    }
+    if (why) {
+        *why = QObject::tr("%1 needs Setsquare %2 or later (this is %3)")
+                   .arg(plugin.name, plugin.needs, appVersion());
+    }
+    return false;
 }
 
 std::vector<Plugin> scan(const QString& folder)
@@ -100,6 +126,9 @@ QString install(const QString& path, const QString& folder, QString* error)
     const QFileInfo source(path);
     if (!source.isFile() || source.suffix().toLower() != QStringLiteral("py")) {
         return fail(QObject::tr("A plugin is a Python (.py) file"));
+    }
+    if (QString why; !fits(read(path), &why)) {
+        return fail(why);
     }
     if (!QDir().mkpath(folder)) {
         return fail(QObject::tr("Couldn't make the macros folder %1").arg(folder));

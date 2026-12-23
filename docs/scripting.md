@@ -41,12 +41,16 @@ found by the tool search, and can have a toolbar button. Macros → Install Plug
 # version: 1.0
 # icon: gear.svg        (next to it; or gear.svg / gear.png by the file's name)
 # toolbar: yes
+# requires: 0.7         (the oldest Setsquare it works with: an older one won't install or run it)
 
 v = app.ask("Spur gear", module=1.0, teeth=20, pressure_angle=20.0)
 if v is not None:
     ...   # make it, as one undo step
 ```
 A script without a header is a plain macro, listed by its file's name.
+
+The plugins released with Setsquare (a gear maker, a QR code maker) are in `plugins/` in the
+source, each a separate download on the Releases page: see `plugins/README.md`.
 
 What a plugin makes is kept as a **generated feature**, with its answers, to run again:
 

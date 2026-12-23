@@ -55,6 +55,7 @@ int main(int argc, char* argv[])
 {
     SafeApplication app(argc, argv);
     QApplication::setApplicationName("Setsquare");
+    QApplication::setApplicationVersion(QStringLiteral(SETSQUARE_VERSION));
     QApplication::setOrganizationName("Setsquare");
     QApplication::setWindowIcon(icons::appIcon());
 
