@@ -862,6 +862,11 @@ void Editor::removeSublayer(Id sublayer)
     log(QStringLiteral("s.delete_sublayer(%1)").arg(was));
 }
 
+void Editor::setSublayerInfo(Id sublayer, std::vector<std::pair<std::string, std::string>> info)
+{
+    m_sketch.setSublayerInfo(sublayer, std::move(info));
+}
+
 void Editor::moveSublayer(Id sublayer, int index)
 {
     m_sketch.moveSublayer(sublayer, static_cast<size_t>(std::max(0, index)));

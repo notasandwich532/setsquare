@@ -175,6 +175,17 @@ void Sketch::renameSublayer(Id id, const std::string& name)
     throw SketchError("unknown sublayer " + std::to_string(id));
 }
 
+void Sketch::setSublayerInfo(Id id, std::vector<std::pair<std::string, std::string>> info)
+{
+    for (Sublayer& l : m_sublayers) {
+        if (l.id == id) {
+            l.info = std::move(info);
+            return;
+        }
+    }
+    throw SketchError("unknown sublayer " + std::to_string(id));
+}
+
 void Sketch::setSublayerVisible(Id id, bool visible)
 {
     for (Sublayer& l : m_sublayers) {

@@ -753,6 +753,7 @@ std::map<Id, Id> placeSublayers(Sketch& to, const Sketch& from, const std::set<I
                         markAnnotations(to, made);
                     }
                     to.setSublayerVisible(made, from.sublayer(subs[k]).visible);
+                    to.setSublayerInfo(made, from.sublayer(subs[k]).info);  // (what made it, too)
                     out[subs[k]] = made;
                     report.sublayers.push_back(made);
                 }

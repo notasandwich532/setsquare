@@ -16,6 +16,7 @@
 #include <array>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 // The sketch-editing commands shared by the UI tools and the Python API. Each one edits the
@@ -208,6 +209,29 @@ public:
     static QString list(const core::Sketch& sketch, const std::vector<core::Id>& ids);  // "[l13, c14]"
     // ", dx=.., dy=.., angle=.., about=(..)" for the parts that aren't zero.
     static QString moveArgs(double dx, double dy, double angle, core::Vec2 about);
+
+    // While one's alive, what this Editor does isn't logged: one command stands for all of it (a
+    // trace's thousands of points and lines are one s.trace(...)), given with note().
+    class Quiet
+    {
+    public:
+        explicit Quiet(Editor& editor)
+            : m_editor(editor)
+            , m_was(std::exchange(editor.m_log, nullptr))
+        {}
+        ~Quiet() { m_editor.m_log = m_was; }
+        Quiet(const Quiet&) = delete;
+        Quiet& operator=(const Quiet&) = delete;
+
+    private:
+        Editor& m_editor;
+        QStringList* m_was;
+    };
+    void note(const QString& python) { log(python); }  // (the command that stands for them)
+
+    // A sublayer's info: what made it, how (shown in the Browser: Info...). Not logged (what made
+    // it is).
+    void setSublayerInfo(core::Id sublayer, std::vector<std::pair<std::string, std::string>> info);
 
 private:
     // One place's area filled, in `arrangement` (`filled`: the fills there, with their areas).

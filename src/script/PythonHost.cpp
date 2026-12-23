@@ -1207,6 +1207,15 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
 
     py::class_<SublayerH>(m, "Sublayer",
                           "A part of the drawing edited on its own (see Sketch.sublayers). Set name/visible to change.")
+        .def_property_readonly("info", [](const SublayerH& l) {
+                py::dict d;  // (in order)
+                for (const auto& [key, value] : sketch().sublayer(l.id).info) {
+                    d[py::str(key)] = value;
+                }
+                return d;
+            },
+            "What made it and how, as {name: value} (a trace's image, area and settings, say: the Browser shows it "
+            "with Info...); empty if nothing's noted.")
         .def_property(
             "name", [](const SublayerH& l) { return sketch().sublayer(l.id).name; },
             [](const SublayerH& l, const std::string& name) {
@@ -3223,7 +3232,7 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
                 if (im.layer != sketch().activeLayer()) {
                     call.target().setActiveLayer(im.layer);  // (traced into the image's layer)
                 }
-                call.target().edit(QStringLiteral("Trace"), [&](Editor& ed) { sublayer = trace::add(ed, r, paint); });
+                call.target().edit(QStringLiteral("Trace"), [&](Editor& ed) { sublayer = trace::add(ed, r, paint, id, o); });
             }
             py::dict d;
             d["sublayer"] = sketch().sublayer(sublayer).name;

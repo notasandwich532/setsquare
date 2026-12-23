@@ -7,7 +7,9 @@
 #include <potrace/potracelib.h>
 
 #include <QByteArray>
+#include <QFileInfo>
 #include <QObject>
+#include <QStringList>
 
 #include <algorithm>
 #include <array>
@@ -1482,6 +1484,7 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
     Result result;
     area = clipped(picture, area);
     result.area = area;
+    result.picture = picture.size();
     if (picture.isNull() || area.isEmpty()) {
         return result;
     }
@@ -1717,9 +1720,138 @@ std::vector<Drawn> drawn(const Result& result, double tolerance)
     return out;
 }
 
-core::Id add(Editor& ed, const Result& result, const QColor& fill)
+QString made(const Result& r)
 {
-    const core::Id sublayer = ed.addSublayer(Editor::uniqueSublayerName(ed.sketch(), QObject::tr("Trace")));
+    QStringList parts;
+    auto count = [&](int n, const QString& one, const QString& many) {
+        if (n > 0) {
+            parts << (n == 1 ? one : many.arg(n));
+        }
+    };
+    count(r.lines, QObject::tr("1 line"), QObject::tr("%1 lines"));
+    count(r.arcs, QObject::tr("1 arc"), QObject::tr("%1 arcs"));
+    count(r.circles, QObject::tr("1 circle"), QObject::tr("%1 circles"));
+    count(r.splines, QObject::tr("1 spline"), QObject::tr("%1 splines"));
+    return parts.join(QStringLiteral(", "));
+}
+
+namespace
+{
+void addPieces(Editor& ed, const Result& result, const QColor& fill);  // (below)
+
+QString num(double v)
+{
+    return QString::number(v, 'g', 12);
+}
+
+// The s.trace(...) call that traces it again, as it was: every setting given (the threshold as
+// given: None if it was found, which finds it again).
+QString traceCall(const core::Sketch& s, const Result& r, const QColor& fill, core::Id image, const Options& o)
+{
+    QStringList args{Editor::name(s, image)};
+    const core::Image& im = s.image(image);
+    if (r.area.isValid() && r.area != QRect(QPoint(0, 0), r.picture)) {
+        // (Its corners a quarter pixel in: the same pixels again, whatever the rounding.)
+        auto at = [&](double px, double py) {
+            const double fx = px / r.picture.width(), fy = py / r.picture.height();
+            const core::Point p = im.at(im.flipH ? 1 - fx : fx, im.flipV ? fy : 1 - fy);
+            return Editor::pair({p.x, p.y});
+        };
+        args << QStringLiteral("area=(%1, %2)")
+                    .arg(at(r.area.left() + 0.25, r.area.top() + 0.25),
+                         at(r.area.left() + r.area.width() - 0.25, r.area.top() + r.area.height() - 0.25));
+    }
+    switch (o.pick) {
+        case Pick::Dark: args << QStringLiteral("pick=\"dark\""); break;
+        case Pick::Light: args << QStringLiteral("pick=\"light\""); break;
+        case Pick::Colour:
+            args << QStringLiteral("pick=\"color\"") << QStringLiteral("color=\"%1\"").arg(o.colour.name())
+                 << QStringLiteral("closeness=%1").arg(num(o.closeness));
+            break;
+    }
+    if (o.pick != Pick::Colour) {
+        args << QStringLiteral("threshold=%1").arg(o.threshold >= 0 ? QString::number(o.threshold) : QStringLiteral("None"));
+    }
+    args << QStringLiteral("blur=%1").arg(num(o.blur)) << QStringLiteral("close=%1").arg(o.close)
+         << QStringLiteral("despeckle=%1").arg(o.despeckle) << QStringLiteral("smoothness=%1").arg(num(o.smoothness))
+         << QStringLiteral("simple=%1").arg(o.simple ? QStringLiteral("True") : QStringLiteral("False"))
+         << QStringLiteral("tolerance=%1").arg(num(o.tolerance))
+         << QStringLiteral("subpixel=%1").arg(o.subpixel ? QStringLiteral("True") : QStringLiteral("False"));
+    args << QStringLiteral("fill=%1").arg(!fill.isValid() ? QStringLiteral("False")
+                                          : fill == r.colour ? QStringLiteral("True")
+                                                             : QStringLiteral("\"%1\"").arg(fill.name()));
+    return QStringLiteral("s.trace(%1)").arg(args.join(QStringLiteral(", ")));
+}
+
+// What the Trace sublayer notes about how it was made (its Info).
+std::vector<std::pair<std::string, std::string>> infoOf(const core::Sketch& s, const Result& r, const QColor& fill,
+                                                        core::Id image, const Options& o, const QString& call)
+{
+    std::vector<std::pair<std::string, std::string>> info;
+    auto add = [&](const QString& key, const QString& value) { info.emplace_back(key.toStdString(), value.toStdString()); };
+    const auto yes = [](bool b) { return b ? QObject::tr("Yes") : QObject::tr("No"); };
+    const core::Image& im = s.image(image);
+    add(QObject::tr("Made by"), QObject::tr("Trace Image"));
+    add(QObject::tr("Image"), QFileInfo(QString::fromStdString(im.source)).fileName());
+    const QString size = QStringLiteral("%1 x %2 px").arg(r.picture.width()).arg(r.picture.height());
+    if (r.area.isValid() && r.area != QRect(QPoint(0, 0), r.picture)) {
+        add(QObject::tr("Area"), QObject::tr("%1, %2 to %3, %4 (%5 x %6 px, of %7)")
+                                     .arg(r.area.left()).arg(r.area.top())
+                                     .arg(r.area.left() + r.area.width()).arg(r.area.top() + r.area.height())
+                                     .arg(r.area.width()).arg(r.area.height()).arg(size));
+    }
+    else {
+        add(QObject::tr("Area"), QObject::tr("All of it (%1)").arg(size));
+    }
+    switch (o.pick) {
+        case Pick::Dark: add(QObject::tr("Trace"), QObject::tr("Dark parts")); break;
+        case Pick::Light: add(QObject::tr("Trace"), QObject::tr("Light parts")); break;
+        case Pick::Colour: add(QObject::tr("Trace"), QObject::tr("A colour: %1").arg(o.colour.name())); break;
+    }
+    if (o.pick == Pick::Colour) {
+        add(QObject::tr("Closeness"), num(o.closeness));
+    }
+    else {
+        add(QObject::tr("Threshold"), o.threshold >= 0 ? QString::number(o.threshold)
+                                                       : QObject::tr("%1 (found from the picture)").arg(r.threshold));
+    }
+    add(QObject::tr("Smooth first"), QObject::tr("%1 px").arg(num(o.blur)));
+    add(QObject::tr("Close gaps"), QObject::tr("%1 px").arg(o.close));
+    add(QObject::tr("Ignore specks"), QObject::tr("%1 px").arg(o.despeckle));
+    add(QObject::tr("Corners"), num(o.smoothness));
+    add(QObject::tr("Simple geometry"), yes(o.simple));
+    if (o.simple) {
+        add(QObject::tr("Tolerance"), QObject::tr("%1 px").arg(num(o.tolerance)));
+    }
+    add(QObject::tr("Edges between pixels"), yes(o.subpixel));
+    add(QObject::tr("Fill"), fill.isValid() ? fill.name() : QObject::tr("None"));
+    add(QObject::tr("Made"), made(r).isEmpty() ? QObject::tr("Nothing") : made(r));
+    add(QObject::tr("Follows the edge"),
+        QObject::tr("Within %1 px (%2 mm), %3 px on average")
+            .arg(r.worst, 0, 'f', 2).arg(r.worst * r.perPixel, 0, 'g', 3).arg(r.rms, 0, 'f', 2));
+    add(QObject::tr("Command"), call);
+    return info;
+}
+}  // namespace
+
+core::Id add(Editor& ed, const Result& result, const QColor& fill, core::Id image, const Options& options)
+{
+    const QString call = traceCall(ed.sketch(), result, fill, image, options);
+    core::Id sublayer = core::kNoId;
+    {
+        Editor::Quiet quiet(ed);  // (s.trace(...) stands for all of it)
+        sublayer = ed.addSublayer(Editor::uniqueSublayerName(ed.sketch(), QObject::tr("Trace")));
+        addPieces(ed, result, fill);
+        ed.setSublayerInfo(sublayer, infoOf(ed.sketch(), result, fill, image, options, call));
+    }
+    ed.note(call);
+    return sublayer;
+}
+
+namespace
+{
+void addPieces(Editor& ed, const Result& result, const QColor& fill)
+{
     for (const Outline& o : result.outlines) {
         if (o.pieces.size() == 1 && o.pieces[0].kind == Piece::Kind::Circle) {
             const Piece& p = o.pieces[0];
@@ -1779,7 +1911,7 @@ core::Id add(Editor& ed, const Result& result, const QColor& fill)
                                             static_cast<std::uint8_t>(fill.blue()), 255},
                 {}, {}, true);
     }
-    return sublayer;
 }
+}  // namespace
 
 }  // namespace trace

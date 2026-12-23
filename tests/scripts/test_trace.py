@@ -53,4 +53,32 @@ try:
     raise AssertionError("an area off the image was taken")
 except ValueError:
     pass
+
+# Recorded as one s.trace(...) each (not their points and lines), and noted with their sublayers.
+traces = [h for h in doc.history if h.startswith("s.trace(")]
+assert len(traces) == 2, doc.history
+assert not any(h.startswith(("p", "l", "a", "c", "sp")) and "= s." in h for h in doc.history), doc.history
+assert 'pick="color"' in traces[1] and 'color="#1e3cdc"' in traces[1] and "area=(" in traces[1], traces[1]
+info = s.sublayers[1].info
+assert info["Made by"] == "Trace Image" and info["Image"] == "shapes.png", info
+assert info["Trace"] == "Dark parts" and info["Threshold"] == "60", info
+assert info["Made"] == "4 lines" and info["Command"] == traces[0], info
+assert s.sublayers[2].info["Trace"] == "A colour: #1e3cdc" and "of 120 x 80 px" in s.sublayers[2].info["Area"], s.sublayers[2].info
+assert s.sublayers[0].info == {}  # (drawn: nothing noted)
+
+# Replayed, the history traces them again: the same geometry, noted the same.
+made = (len(s.lines), len(s.circles), len(s.fills))
+history = list(doc.history)
+doc.new()
+names = {"doc": doc, "s": s, "app": app}
+for line in history:
+    exec(line, names)
+assert (len(s.lines), len(s.circles), len(s.fills)) == made, ((len(s.lines), len(s.circles), len(s.fills)), made)
+assert s.sublayers[1].info == info
+
+# Saved and opened: the notes kept.
+saved = os.path.join(os.path.dirname(path), "traced.setsq")
+doc.save(saved)
+doc.open(saved)
+assert s.sublayers[1].info == info
 print("ok")

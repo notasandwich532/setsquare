@@ -144,6 +144,9 @@ struct Sublayer
     Id layer = 1;  // the layer it's part of
     // Its layer's annotations' own (see Sketch::addDrawnDimension): made with the first of them.
     bool annotations = false;
+    // What made it and how, as named values in order (a trace's settings, say): shown in the
+    // Browser (Info...), saved with it. Empty: nothing noted.
+    std::vector<std::pair<std::string, std::string>> info;
 };
 
 // A sketch of its own, drawn over the layers below it (the first in the list is the top). Its
@@ -733,6 +736,7 @@ public:
     Id addSublayer(const std::string& name);  // after the others; returns its id
     void renameSublayer(Id id, const std::string& name);
     void setSublayerVisible(Id id, bool visible);
+    void setSublayerInfo(Id id, std::vector<std::pair<std::string, std::string>> info);  // (see Sublayer::info)
     void moveSublayer(Id id, size_t index);  // to that place in the order
     // Deletes a sublayer and everything in it (not the last one).
     void removeSublayer(Id id);

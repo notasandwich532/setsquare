@@ -391,7 +391,9 @@ r = s.trace(im, area=((x0, y0), (x1, y1)),        # (two opposite corners on the
 r   # {"sublayer": "Trace", "lines": 12, "arcs": 8, "circles": 1, "splines": 0, "threshold": 131,
     #  "worst": 0.4, "rms": 0.1 (pixels: how far it strays from the edge), "worst_mm": 0.04, ...}
 ```
-Tracing (Potrace) makes unconstrained geometry in a new sublayer of the image's layer.
+Tracing (Potrace) makes unconstrained geometry in a new sublayer of the image's layer, recorded as
+this one call; the sublayer notes how: `s.sublayer.info` (`{"Made by": "Trace Image", "Image": ...,
+"Threshold": ..., "Command": "s.trace(...)"}`; any sublayer's, empty if nothing's noted).
 
 ### Origin and axes
 `s.origin`, `s.x_axis` and `s.y_axis` are fixed and permanent. Use them like any point or line:

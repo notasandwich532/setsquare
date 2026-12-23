@@ -529,7 +529,7 @@ Right-click a row for its menu:
 | Row | Menu |
 |---|---|
 | Layer | Edit This Layer, Hide/Show, Rename, Save As File…, Move Up/Down, New Folder With This Layer, Move Into Folder ▸ / Take Out of Folder, Delete. |
-| Sublayer | Edit This Sublayer, Hide/Show, Rename, Move Selection Here, Save As File…, Move Up/Down, Delete. |
+| Sublayer | Edit This Sublayer, Hide/Show, Rename, Move Selection Here, Info… (what's in it, and what made it: a trace's image, area and settings), Save As File…, Move Up/Down, Delete. |
 | Folder | Hide/Show Its Layers, Rename, Save As File…, Move Up/Down, Remove Folder (Keep Its Layers). |
 
 **Move Up / Move Down** on a layer steps it out of its folder at the folder's end, and into a folder
@@ -599,6 +599,8 @@ rounded corner comes out within about 1% of its radius, a quarter turn exactly.
 | Simple geometry | Lines, arcs and circles where they fit; off: splines between Potrace's corners. |
 | Tolerance | How far (in pixels) a line, arc or circle may stray from the traced outline. |
 | Fill | Fill what's traced with its average colour. |
+
+The trace is one step in the command history: an `s.trace(...)` with all its settings, which makes it again. Its sublayer keeps a note of the image, the area, the settings and what it made: right-click the sublayer in the Browser, **Info…**.
 
 Tracing uses [Potrace](https://potrace.sourceforge.net) by Peter Selinger. Scripts: `s.trace(image, ...)`.
 

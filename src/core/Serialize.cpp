@@ -699,6 +699,13 @@ json docOf(const Sketch& sketch, const std::vector<std::string>* history, int re
         if (l.annotations) {
             j["annotations"] = true;
         }
+        if (!l.info.empty()) {
+            json info = json::array();  // (pairs, in order)
+            for (const auto& [key, value] : l.info) {
+                info.push_back(json::array({key, value}));
+            }
+            j["info"] = std::move(info);
+        }
         sublayers.push_back(std::move(j));
     }
     doc["sublayers"] = std::move(sublayers);
@@ -785,7 +792,12 @@ Sketch sketchOf(const json& doc, std::vector<std::string>* history, int* recorde
             std::vector<Sublayer> sublayers;
             for (const json& j : doc.at("sublayers")) {
                 sublayers.push_back({j.at("id").get<Id>(), j.value("name", std::string()), j.value("visible", true),
-                                     j.value("layer", Id{1}), j.value("annotations", false)});
+                                     j.value("layer", Id{1}), j.value("annotations", false), {}});
+                for (const json& pair : j.value("info", json::array())) {
+                    if (pair.is_array() && pair.size() == 2 && pair[0].is_string() && pair[1].is_string()) {
+                        sublayers.back().info.emplace_back(pair[0].get<std::string>(), pair[1].get<std::string>());
+                    }
+                }
             }
             sketch.setSublayers(std::move(sublayers), doc.value("active_sublayer", Id{kNoId}));
         }

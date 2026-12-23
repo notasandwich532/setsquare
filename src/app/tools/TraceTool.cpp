@@ -342,7 +342,9 @@ bool TraceTool::make()
     const QColor fill = m_fill->isChecked() ? m_result.colour : QColor();
     const trace::Result made = m_result;
     Id sublayer = kNoId;
-    if (!view().tryEdit(QObject::tr("Trace image"), [&](Editor& ed) { sublayer = trace::add(ed, made, fill); })) {
+    const trace::Options settings = options();
+    const Id image = m_image;
+    if (!view().tryEdit(QObject::tr("Trace image"), [&](Editor& ed) { sublayer = trace::add(ed, made, fill, image, settings); })) {
         return false;
     }
     emit view().message(QObject::tr("Traced into %1: %2").arg(QString::fromStdString(doc().sketch().sublayer(sublayer).name),

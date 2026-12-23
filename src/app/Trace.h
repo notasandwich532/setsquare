@@ -6,6 +6,7 @@
 #include <QColor>
 #include <QImage>
 #include <QRect>
+#include <QSize>
 #include <QString>
 
 #include <vector>
@@ -78,6 +79,7 @@ struct Result
     QColor colour;                    // the picked pixels' average
     int picked = 0;                   // pixels picked
     QRect area;                       // the picture's pixels traced
+    QSize picture;                    // (all of them)
     int threshold = -1;               // Dark/Light: the brightness it split at (found, or given)
     // What it's made of.
     int lines = 0, arcs = 0, circles = 0, splines = 0;
@@ -116,7 +118,12 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
 std::vector<Drawn> drawn(const Result& result, double tolerance);
 
 // Adds the traced outlines to the sketch, in a new sublayer of the active layer ("Trace"), filled
-// with `fill` if it's valid. Returns the new sublayer.
-core::Id add(Editor& ed, const Result& result, const QColor& fill);
+// with `fill` if it's valid. Recorded as the one s.trace(...) call that makes it again (not its
+// thousands of points and lines), and noted with the sublayer (its Info: the image, the area, the
+// settings, what it made). Returns the new sublayer.
+core::Id add(Editor& ed, const Result& result, const QColor& fill, core::Id image, const Options& options);
+
+// "12 lines, 4 arcs, 1 circle" (empty: nothing).
+QString made(const Result& result);
 
 }  // namespace trace

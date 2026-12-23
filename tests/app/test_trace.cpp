@@ -1,6 +1,7 @@
 // Trace Image: a picture traced (Potrace) into lines, arcs, circles and splines where they fit, of
 // the pixels picked (dark, light, near a colour), in an area of it; the tool that does it.
 
+#include "BrowserPanel.h"
 #include "CommandPanel.h"
 #include "Document.h"
 #include "Images.h"
@@ -11,7 +12,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <QApplication>
 #include <QComboBox>
+#include <QDialog>
+#include <QLabel>
+#include <QTimer>
 #include <QPainter>
 #include <QTemporaryDir>
 #include <QTest>
@@ -396,6 +401,40 @@ TEST_CASE("Trace: where the box cuts through a shape, its edge isn't traced", "[
     }
     CHECK(r.insides.empty());  // (nothing closed to fill)
     // Made: the arc(s), ending on points of their own at the cut, unfilled.
-    REQUIRE(f.view.tryEdit("trace", [&](Editor& ed) { trace::add(ed, r, Qt::black); }));
+    REQUIRE(f.view.tryEdit("trace", [&](Editor& ed) { trace::add(ed, r, Qt::black, f.image, trace::Options{}); }));
     CHECK(f.doc.sketch().fills().empty());
+}
+
+TEST_CASE("Trace Image tool: recorded as one s.trace(...); its sublayer's Info in the Browser says how", "[trace]")
+{
+    Fixture f;
+    BrowserPanel browser(f.doc, f.view);
+    f.view.setTool(ToolKind::Trace);
+    auto* tool = dynamic_cast<TraceTool*>(f.view.tool());
+    REQUIRE(tool != nullptr);
+    const qsizetype before = f.doc.history().size();
+    REQUIRE(tool->make());
+    const QStringList added = f.doc.history().mid(before);
+    REQUIRE(added.size() == 1);  // (not its points and lines)
+    CHECK(added[0].startsWith("s.trace(i"));
+    CHECK(added[0].contains("threshold=None"));  // (found, as it was)
+    const Id traced = f.doc.sketch().activeSublayer();
+    CHECK(!f.doc.sketch().sublayer(traced).info.empty());
+
+    QStringList shown;
+    QTimer::singleShot(0, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        REQUIRE(dialog != nullptr);
+        CHECK(dialog->objectName() == "sublayerInfo");
+        for (QLabel* label : dialog->findChildren<QLabel*>()) {
+            shown << label->text();
+        }
+        dialog->reject();
+    });
+    browser.showSublayerInfo(traced);
+    CHECK(shown.contains("Trace Image"));
+    CHECK(shown.contains("shapes.png"));
+    CHECK(shown.contains("Dark parts"));
+    CHECK(std::ranges::any_of(shown, [](const QString& t) { return t.startsWith("s.trace("); }));
+    CHECK(std::ranges::any_of(shown, [](const QString& t) { return t.contains("2 circles"); }));
 }

@@ -6,6 +6,9 @@
 
 #include <QFileInfo>
 
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -527,6 +530,50 @@ void BrowserPanel::deleteSublayer(Id sublayer, bool ask)
     m_view.tryEdit(tr("Delete sublayer"), [&](Editor& ed) { ed.removeSublayer(sublayer); });
 }
 
+void BrowserPanel::showSublayerInfo(Id sublayer)
+{
+    const core::Sketch& s = m_doc.sketch();
+    const core::Sublayer& l = s.sublayer(sublayer);
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("sublayerInfo"));
+    dialog.setWindowTitle(tr("Info: %1").arg(QString::fromStdString(l.name)));
+    auto* form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto row = [&](const QString& key, const QString& value) {
+        auto* label = new QLabel(value);
+        label->setWordWrap(true);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);  // (copyable: the command, say)
+        form->addRow(key + QLatin1Char(':'), label);
+    };
+    // What's in it.
+    int curves = 0, points = 0, constraints = 0, texts = 0;
+    for (const auto& [id, e] : s.entities()) {
+        if (s.sublayerOf(id) == sublayer && !s.isReference(id)) {
+            (e.kind() == core::EntityKind::Point ? points : curves) += 1;
+        }
+    }
+    for (const auto& [id, c] : s.constraints()) {
+        constraints += s.sublayerOf(id) == sublayer;
+    }
+    for (const auto& [id, t] : s.texts()) {
+        texts += s.sublayerOf(id) == sublayer;
+    }
+    row(tr("Holds"), tr("%1 curves, %2 points, %3 constraints, %4 texts").arg(curves).arg(points).arg(constraints).arg(texts));
+    for (const auto& [key, value] : l.info) {
+        row(QString::fromStdString(key), QString::fromStdString(value));
+    }
+    if (l.info.empty()) {
+        row(tr("Made by"), tr("(nothing noted: drawn here)"));
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->addLayout(form);
+    layout->addWidget(buttons);
+    dialog.resize(480, dialog.sizeHint().height());
+    dialog.exec();
+}
+
 void BrowserPanel::moveSelectionTo(Id sublayer)
 {
     m_view.moveSelectionTo(sublayer);  // (as the canvas's right-click Move To does)
@@ -681,6 +728,7 @@ void BrowserPanel::showMenu(const QPoint& at)
         menu.addAction(tr("Rename"), this, [this, item] { m_tree->editItem(item, kName); });
         menu.addAction(tr("Move Selection Here"), this, [this, id] { moveSelectionTo(id); })
             ->setEnabled(!m_view.selection().empty());
+        menu.addAction(tr("Info..."), this, [this, id] { showSublayerInfo(id); });
         menu.addAction(tr("Save As File..."), this, [this, id] { savePart(id, Part::Sublayer); });
         menu.addSeparator();
         menu.addAction(tr("Move Up"), this, [this, id, index] {

@@ -43,6 +43,8 @@ public:
     void deleteLayer(core::Id layer, bool ask = true);
     void deleteSublayer(core::Id sublayer, bool ask = true);
     void moveSelectionTo(core::Id sublayer);
+    // What's noted about a sublayer (what made it, how: a trace's settings), and what's in it.
+    void showSublayerInfo(core::Id sublayer);
     void addFolder();  // with the active layer in it (if it's in none)
     void setFolderVisible(core::Id folder, bool visible);  // all its layers
     // Pages, as the buttons and menu do them.
