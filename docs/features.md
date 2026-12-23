@@ -597,6 +597,7 @@ rounded corner comes out within about 1% of its radius, a quarter turn exactly.
 | Ignore specks | Areas (and holes) smaller than this many pixels are left out. |
 | Corners | 0: everything sharp corners; 1.33: everything curves. |
 | Simple geometry | Lines, arcs and circles where they fit; off: splines between Potrace's corners. |
+| Curves | **Arcs where they fit**, or **Tangent splines**: each curve between lines one spline, meeting them tangent (as you'd draw a fingertip between its sides; a spline that meets a line smoothly is made tangent to it either way). |
 | Tolerance | How far (in pixels) a line, arc or circle may stray from the traced outline. |
 | Fill | Fill what's traced with its average colour. |
 

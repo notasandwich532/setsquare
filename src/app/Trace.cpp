@@ -523,6 +523,7 @@ struct Draft
     double radius = 0;
     std::vector<Vec2> through;  // a spline's points (its ends included; closed: not repeated)
     bool closed = false;
+    bool control = false;  // (a spline: its points pull it, not on it; made so to meet lines tangent)
 };
 
 // An outline as points close together (curves sampled, long lines too), and which of them are
@@ -593,10 +594,10 @@ size_t longest(size_t i, size_t last, size_t first, F&& fits)
 // How far points are from the fit spline through `through`: the furthest (stopping once past
 // `stop`), and the sum of their squares.
 double splineError(const std::vector<Vec2>& pts, const std::vector<Vec2>& through, bool closed, double stop = 1e300,
-                   double* sumSq = nullptr)
+                   double* sumSq = nullptr, core::SplineKind kind = core::SplineKind::Fit)
 {
     std::vector<Vec2> along;
-    for (const auto& b : core::curve::splineBeziers(through, core::SplineKind::Fit, closed)) {
+    for (const auto& b : core::curve::splineBeziers(through, kind, closed)) {
         for (int k = 0; k <= 16; ++k) {
             along.push_back(b.at(k / 16.0));
         }
@@ -1131,6 +1132,293 @@ void settleJoints(std::vector<Draft>& pieces, double tol, double maxRadius)
     }
 }
 
+// A control spline (a clamped cubic B-spline, as a sketch's control spline is) from pts' first to
+// their last following them, leaving the first along `from` and coming into the last along `to`
+// where they're given (so it's tangent there to what it meets): its second control point on the
+// line through the first along `from`, its last but one so too. Fitted by least squares, with as
+// few control points as follow pts within tol. Empty if none does (or one would turn back).
+std::optional<std::vector<Vec2>> tangentSpline(const std::vector<Vec2>& pts, std::optional<Vec2> from, std::optional<Vec2> to,
+                                               double tol)
+{
+    const size_t q = pts.size();
+    if (q < 4) {
+        return std::nullopt;
+    }
+    const Vec2 a = pts.front(), b = pts.back();
+    std::vector<double> along(q, 0.0);  // (how far along, 0 to 1: where each is, to start with)
+    for (size_t j = 1; j < q; ++j) {
+        along[j] = along[j - 1] + dist(pts[j - 1], pts[j]);
+    }
+    if (along.back() < 1e-9) {
+        return std::nullopt;
+    }
+    for (double& t : along) {
+        t /= along.back();
+    }
+    auto evaluate = [](const std::vector<core::curve::Bezier>& pieces, double u) {
+        const double k = std::clamp(std::floor(u), 0.0, static_cast<double>(pieces.size() - 1));
+        return pieces[static_cast<size_t>(k)].at(u - k);
+    };
+    const size_t most = std::min<size_t>(24, 4 + q / 3);
+    for (size_t n = 4; n <= most; ++n) {
+        const double m = static_cast<double>(n - 3);  // (its parameter runs 0 to m: one a piece)
+        std::vector<double> u(q);
+        for (size_t j = 0; j < q; ++j) {
+            u[j] = along[j] * m;
+        }
+        // Its control points: P0 = a, P(n-1) = b; P1 = a + s0 from (if tangent), P(n-2) = b - s1 to;
+        // the rest free. The unknowns: s0, s1 and the free points' x and y.
+        struct Var
+        {
+            int index = -1;        // (the first unknown it uses)
+            bool along = false;    // (one unknown, along `way`)
+            Vec2 base, way;
+        };
+        std::vector<Var> vars(n);
+        int unknowns = 0;
+        for (size_t i = 1; i + 1 < n; ++i) {
+            if (i == 1 && from) {
+                vars[i] = {unknowns++, true, a, *from};
+            }
+            else if (i == n - 2 && to) {
+                vars[i] = {unknowns++, true, b, mul(*to, -1.0)};
+            }
+            else {
+                vars[i] = {unknowns, false, {}, {}};
+                unknowns += 2;
+            }
+        }
+        std::vector<Vec2> ctrl;
+        bool ok = false;
+        for (int round = 0; round < 4; ++round) {
+            // Each control point's weight at each u (the curve with it 1, the others 0).
+            std::vector<std::vector<double>> N(n, std::vector<double>(q));
+            for (size_t i = 0; i < n; ++i) {
+                std::vector<Vec2> unit(n);
+                unit[i] = {1, 0};
+                const auto pieces = core::curve::splineBeziers(unit, core::SplineKind::Control, false);
+                for (size_t j = 0; j < q; ++j) {
+                    N[i][j] = evaluate(pieces, u[j]).x;
+                }
+            }
+            // Least squares: the normal equations (with a whisker of damping), by elimination.
+            const int k = unknowns;
+            std::vector<double> A(static_cast<size_t>(k) * k, 0.0), rhs(k, 0.0);
+            for (size_t j = 0; j < q; ++j) {
+                for (int axis = 0; axis < 2; ++axis) {
+                    std::vector<std::pair<int, double>> row;
+                    double fixed = (axis == 0 ? a.x : a.y) * N[0][j] + (axis == 0 ? b.x : b.y) * N[n - 1][j];
+                    for (size_t i = 1; i + 1 < n; ++i) {
+                        const Var& v = vars[i];
+                        if (v.along) {
+                            fixed += (axis == 0 ? v.base.x : v.base.y) * N[i][j];
+                            row.push_back({v.index, (axis == 0 ? v.way.x : v.way.y) * N[i][j]});
+                        }
+                        else {
+                            row.push_back({v.index + axis, N[i][j]});
+                        }
+                    }
+                    const double target = (axis == 0 ? pts[j].x : pts[j].y) - fixed;
+                    for (auto [r, cr] : row) {
+                        rhs[r] += cr * target;
+                        for (auto [c, cc] : row) {
+                            A[static_cast<size_t>(r) * k + c] += cr * cc;
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < k; ++i) {
+                A[static_cast<size_t>(i) * k + i] += 1e-9;
+            }
+            std::vector<double> x = rhs;
+            bool solved = true;
+            for (int col = 0; col < k && solved; ++col) {
+                int pivot = col;
+                for (int r = col + 1; r < k; ++r) {
+                    if (std::abs(A[static_cast<size_t>(r) * k + col]) > std::abs(A[static_cast<size_t>(pivot) * k + col])) {
+                        pivot = r;
+                    }
+                }
+                if (std::abs(A[static_cast<size_t>(pivot) * k + col]) < 1e-14) {
+                    solved = false;
+                    break;
+                }
+                if (pivot != col) {
+                    for (int c = 0; c < k; ++c) {
+                        std::swap(A[static_cast<size_t>(pivot) * k + c], A[static_cast<size_t>(col) * k + c]);
+                    }
+                    std::swap(x[pivot], x[col]);
+                }
+                for (int r = 0; r < k; ++r) {
+                    if (r == col) {
+                        continue;
+                    }
+                    const double f = A[static_cast<size_t>(r) * k + col] / A[static_cast<size_t>(col) * k + col];
+                    for (int c = col; c < k; ++c) {
+                        A[static_cast<size_t>(r) * k + c] -= f * A[static_cast<size_t>(col) * k + c];
+                    }
+                    x[r] -= f * x[col];
+                }
+            }
+            if (!solved) {
+                break;
+            }
+            for (int i = 0; i < k; ++i) {
+                x[i] /= A[static_cast<size_t>(i) * k + i];
+            }
+            ctrl.assign(n, {});
+            ctrl.front() = a;
+            ctrl.back() = b;
+            ok = true;
+            for (size_t i = 1; i + 1 < n; ++i) {
+                const Var& v = vars[i];
+                if (v.along) {
+                    const double s = x[v.index];
+                    if (!(s > 0)) {
+                        ok = false;  // (it'd leave the wrong way: not tangent, turned back)
+                    }
+                    ctrl[i] = add(v.base, mul(v.way, s));
+                }
+                else {
+                    ctrl[i] = {x[v.index], x[v.index + 1]};
+                }
+            }
+            if (!ok) {
+                break;
+            }
+            // Each point then at the place on the curve nearest it (and again).
+            const auto pieces = core::curve::splineBeziers(ctrl, core::SplineKind::Control, false);
+            for (size_t j = 1; j + 1 < q; ++j) {
+                double best = u[j], bestD = 1e300;
+                for (int step = -10; step <= 10; ++step) {
+                    const double t = std::clamp(u[j] + step * 0.05, 0.0, m);
+                    const double d = dist(evaluate(pieces, t), pts[j]);
+                    if (d < bestD) {
+                        bestD = d;
+                        best = t;
+                    }
+                }
+                u[j] = best;
+            }
+            std::ranges::sort(u);  // (in order along it)
+        }
+        if (ok && splineError(pts, ctrl, false, tol, nullptr, core::SplineKind::Control) <= tol) {
+            return ctrl;
+        }
+    }
+    return std::nullopt;
+}
+
+// Splines that meet a line or an arc smoothly (about the way it goes) made to meet it tangent:
+// control splines leaving along it (see tangentSpline), as you'd draw them by hand. At a real
+// corner (well off its way) it's left as it is.
+void smoothSplines(std::vector<Draft>& pieces, double tol)
+{
+    const size_t n = pieces.size();
+    if (n < 2) {
+        return;
+    }
+    // The way a piece goes at its start or its end (the way along the outline).
+    auto way = [](const Draft& d, bool atEnd) -> std::optional<Vec2> {
+        const Vec2 front = d.pts.front(), back = d.pts.back();
+        if (d.kind == Piece::Kind::Line) {
+            const double l = dist(front, back);
+            return l > 1e-9 ? std::optional<Vec2>(mul(sub(back, front), 1 / l)) : std::nullopt;
+        }
+        if (d.kind == Piece::Kind::Arc) {
+            bool oneWay = true;
+            const double turn = sweepAbout(d.pts, d.center, oneWay) >= 0 ? 1.0 : -1.0;
+            const Vec2 r = sub(atEnd ? back : front, d.center);
+            const double l = len(r);
+            return l > 1e-9 ? std::optional<Vec2>(mul(Vec2{-r.y, r.x}, turn / l)) : std::nullopt;
+        }
+        return std::nullopt;
+    };
+    // The way a run of edge points heads off, from its first (a few pixels along).
+    auto heading = [](const std::vector<Vec2>& pts, bool fromEnd) -> std::optional<Vec2> {
+        const size_t q = pts.size();
+        const Vec2 start = fromEnd ? pts[q - 1] : pts[0];
+        for (size_t k = 1; k < q; ++k) {
+            const Vec2 p = fromEnd ? pts[q - 1 - k] : pts[k];
+            const double l = dist(p, start);
+            if (l >= 3.0) {
+                const Vec2 w = mul(sub(p, start), 1 / l);
+                return fromEnd ? mul(w, -1.0) : w;
+            }
+        }
+        return std::nullopt;
+    };
+    const double smooth = std::cos(35 * std::numbers::pi / 180);
+    for (size_t k = 0; k < n; ++k) {
+        Draft& d = pieces[k];
+        if (d.kind != Piece::Kind::Spline || d.closed || d.pts.size() < 4) {
+            continue;
+        }
+        std::optional<Vec2> from = way(pieces[(k + n - 1) % n], true);
+        std::optional<Vec2> to = way(pieces[(k + 1) % n], false);
+        const std::optional<Vec2> leaves = heading(d.pts, false), arrives = heading(d.pts, true);
+        if (from && (!leaves || dot(*from, *leaves) < smooth)) {
+            from.reset();  // (a corner there)
+        }
+        if (to && (!arrives || dot(*to, *arrives) < smooth)) {
+            to.reset();
+        }
+        if (!from && !to) {
+            continue;
+        }
+        // (Tangent within the tolerance; failing that, a little past it: tangent's what it's for.)
+        std::optional<std::vector<Vec2>> ctrl = tangentSpline(d.pts, from, to, tol);
+        if (!ctrl) {
+            ctrl = tangentSpline(d.pts, from, to, 1.5 * tol);
+        }
+        if (ctrl) {
+            d.through = *ctrl;
+            d.control = true;
+        }
+    }
+}
+
+// Each run of curves (arcs, splines) between lines made one spline (made tangent to the lines by
+// smoothSplines after): how you'd draw a fingertip between its sides. With no lines at all, one
+// closed spline (a circle stays a circle).
+void curvesAsSplines(std::vector<Draft>& pieces, double tol)
+{
+    const size_t n = pieces.size();
+    if (n == 0 || (n == 1 && pieces[0].kind == Piece::Kind::Circle)) {
+        return;
+    }
+    const auto line = std::ranges::find_if(pieces, [](const Draft& d) { return d.kind == Piece::Kind::Line; });
+    if (line == pieces.end()) {
+        Draft d;
+        d.kind = Piece::Kind::Spline;
+        d.closed = true;
+        for (const Draft& p : pieces) {
+            d.pts.insert(d.pts.end(), p.pts.begin(), p.pts.end() - 1);  // (each piece's end is the next's start)
+        }
+        d.through = splineThrough(d.pts, tol, true);
+        pieces = {std::move(d)};
+        return;
+    }
+    std::rotate(pieces.begin(), line, pieces.end());  // (a line first: no run goes round past the start)
+    std::vector<Draft> out;
+    for (size_t k = 0; k < n;) {
+        if (pieces[k].kind == Piece::Kind::Line) {
+            out.push_back(std::move(pieces[k]));
+            ++k;
+            continue;
+        }
+        Draft d;
+        d.kind = Piece::Kind::Spline;
+        d.pts = pieces[k].pts;
+        for (++k; k < n && pieces[k].kind != Piece::Kind::Line; ++k) {
+            d.pts.insert(d.pts.end(), pieces[k].pts.begin() + 1, pieces[k].pts.end());
+        }
+        d.through = splineThrough(d.pts, tol, false);
+        out.push_back(std::move(d));
+    }
+    pieces = std::move(out);
+}
+
 // Moves a point along a direction to where the picture's edge is (its nearest, within reach).
 using EdgeFinder = std::function<Vec2(Vec2 at, Vec2 normal)>;
 
@@ -1212,7 +1500,11 @@ std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double ma
             for (Vec2 p : ring.pts) {
                 worst = std::max(worst, std::abs(dist(p, c) - r));
             }
-            if (worst <= tol) {
+            // (And once round it, one way: a thin sliver along a curved edge, up one side and back
+            // down the other, can be near a big circle all along without going round it.)
+            bool oneWay = true;
+            const double turn = std::abs(sweepAbout(ring.pts, c, oneWay));
+            if (worst <= tol && oneWay && turn > 2 * std::numbers::pi - 0.3) {
                 Draft d;
                 d.kind = Piece::Kind::Circle;
                 d.center = c;
@@ -1253,6 +1545,10 @@ std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double ma
             }
         }
         settleJoints(out, tol, maxRadius);
+        if (o.splineCurves) {
+            curvesAsSplines(out, tol);
+        }
+        smoothSplines(out, tol);
         return out;
     }
     for (size_t c = 0; c < corners.size(); ++c) {
@@ -1300,6 +1596,10 @@ std::vector<Draft> fit(const std::vector<Seg>& segs, const Options& o, double ma
         out[1] = pair[1];
     }
     settleJoints(out, tol, maxRadius);
+    if (o.splineCurves) {
+        curvesAsSplines(out, tol);
+    }
+    smoothSplines(out, tol);
     return out;
 }
 
@@ -1390,7 +1690,8 @@ double pieceError(const Draft& d, double& sumSq, size_t& count)
     double worst = 0;
     count += d.pts.size();
     switch (d.kind) {
-        case Piece::Kind::Spline: return splineError(d.pts, d.through, d.closed, 1e300, &sumSq);
+        case Piece::Kind::Spline:
+            return splineError(d.pts, d.through, d.closed, 1e300, &sumSq, d.control ? core::SplineKind::Control : core::SplineKind::Fit);
         case Piece::Kind::Line:
             for (Vec2 p : d.pts) {
                 const double e = toSegment(p, d.pts.front(), d.pts.back());
@@ -1610,6 +1911,27 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
             }
         }
         for (const auto& chain : chains) {
+            // (What's left of an area the edge cut, by a corner of it: a scrap, not a shape.)
+            if (cut) {
+                double length = 0, left = 1e300, right = -1e300, top = 1e300, bottom = -1e300;
+                for (const Draft* d : chain) {
+                    for (size_t i = 0; i < d->pts.size(); ++i) {
+                        if (i > 0) {
+                            length += dist(d->pts[i - 1], d->pts[i]);
+                        }
+                        left = std::min(left, d->pts[i].x), right = std::max(right, d->pts[i].x);
+                        top = std::min(top, d->pts[i].y), bottom = std::max(bottom, d->pts[i].y);
+                    }
+                }
+                // (short, or a sliver: out from the edge and back to it beside where it left, hardly
+                // across; not an edge running across the area, its ends far apart)
+                const double ends = dist(chain.front()->pts.front(), chain.back()->pts.back());
+                const double reach = std::max(4.0, 4 * options.tolerance);
+                if (length < std::max(6.0, 5 * options.tolerance)
+                    || (ends < reach && std::min(right - left, bottom - top) < std::max(2.0, 2 * options.tolerance))) {
+                    continue;
+                }
+            }
             Outline outline;
             outline.hole = path->sign == '-';
             outline.open = cut;
@@ -1650,6 +1972,7 @@ Result trace(const core::Image& image, const QImage& picture, QRect area, const 
                             piece.points.push_back(world(p));
                         }
                         piece.closed = d.closed && !cut;
+                        piece.control = d.control;
                         ++result.splines;
                         break;
                 }
@@ -1707,7 +2030,7 @@ std::vector<Drawn> drawn(const Result& result, double tolerance)
                     break;
                 }
                 case Piece::Kind::Spline:
-                    for (const auto& b : core::curve::splineBeziers(p.points, core::SplineKind::Fit, p.closed)) {
+                    for (const auto& b : core::curve::splineBeziers(p.points, p.control ? core::SplineKind::Control : core::SplineKind::Fit, p.closed)) {
                         for (int k = 0; k <= 8; ++k) {
                             line.push_back(b.at(k / 8.0));
                         }
@@ -1775,6 +2098,7 @@ QString traceCall(const core::Sketch& s, const Result& r, const QColor& fill, co
     args << QStringLiteral("blur=%1").arg(num(o.blur)) << QStringLiteral("close=%1").arg(o.close)
          << QStringLiteral("despeckle=%1").arg(o.despeckle) << QStringLiteral("smoothness=%1").arg(num(o.smoothness))
          << QStringLiteral("simple=%1").arg(o.simple ? QStringLiteral("True") : QStringLiteral("False"))
+         << QStringLiteral("curves=\"%1\"").arg(o.splineCurves ? QStringLiteral("splines") : QStringLiteral("arcs"))
          << QStringLiteral("tolerance=%1").arg(num(o.tolerance))
          << QStringLiteral("subpixel=%1").arg(o.subpixel ? QStringLiteral("True") : QStringLiteral("False"));
     args << QStringLiteral("fill=%1").arg(!fill.isValid() ? QStringLiteral("False")
@@ -1821,6 +2145,7 @@ std::vector<std::pair<std::string, std::string>> infoOf(const core::Sketch& s, c
     add(QObject::tr("Corners"), num(o.smoothness));
     add(QObject::tr("Simple geometry"), yes(o.simple));
     if (o.simple) {
+        add(QObject::tr("Curves"), o.splineCurves ? QObject::tr("Tangent splines") : QObject::tr("Arcs where they fit"));
         add(QObject::tr("Tolerance"), QObject::tr("%1 px").arg(num(o.tolerance)));
     }
     add(QObject::tr("Edges between pixels"), yes(o.subpixel));
@@ -1899,7 +2224,7 @@ void addPieces(Editor& ed, const Result& result, const QColor& fill)
                         ids.push_back(ed.point(p.points[k].x, p.points[k].y));
                     }
                     ids.push_back(b);
-                    ed.spline(ids, core::SplineKind::Fit, false);
+                    ed.spline(ids, p.control ? core::SplineKind::Control : core::SplineKind::Fit, false);
                     break;
                 }
                 case Piece::Kind::Circle: break;  // (only ever the whole outline)

@@ -438,3 +438,54 @@ TEST_CASE("Trace Image tool: recorded as one s.trace(...); its sublayer's Info i
     CHECK(std::ranges::any_of(shown, [](const QString& t) { return t.startsWith("s.trace("); }));
     CHECK(std::ranges::any_of(shown, [](const QString& t) { return t.contains("2 circles"); }));
 }
+
+TEST_CASE("Trace: curves as tangent splines; a thin curved sliver isn't taken for a circle", "[trace]")
+{
+    QTemporaryDir dir;
+    const core::Image rounded = drawn(dir, {300, 200}, [](QPainter& p) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(Qt::black);
+        p.drawRoundedRect(QRectF(40, 40, 220, 120), 30, 30);
+    });
+    trace::Options o;
+    o.splineCurves = true;
+    const trace::Result r = trace::trace(rounded, trace::decode(rounded), {}, o);
+    CHECK(r.lines == 4);
+    CHECK(r.splines == 4);
+    CHECK(r.arcs == 0);
+    REQUIRE(r.outlines.size() == 1);
+    const auto& pieces = r.outlines[0].pieces;
+    for (size_t i = 0; i < pieces.size(); ++i) {
+        const trace::Piece& p = pieces[i];
+        if (p.kind != trace::Piece::Kind::Spline) {
+            continue;
+        }
+        CHECK(p.control);
+        // Each end leaves along the line it meets: its next control point on that line's way.
+        const trace::Piece& before = pieces[(i + pieces.size() - 1) % pieces.size()];
+        const trace::Piece& after = pieces[(i + 1) % pieces.size()];
+        REQUIRE(before.kind == trace::Piece::Kind::Line);
+        REQUIRE(after.kind == trace::Piece::Kind::Line);
+        auto unit = [](Vec2 v) { const double l = std::hypot(v.x, v.y); return Vec2{v.x / l, v.y / l}; };
+        const Vec2 lineIn = unit({before.points[1].x - before.points[0].x, before.points[1].y - before.points[0].y});
+        const Vec2 leaves = unit({p.points[1].x - p.points[0].x, p.points[1].y - p.points[0].y});
+        CHECK(lineIn.x * leaves.x + lineIn.y * leaves.y == Approx(1).margin(1e-9));
+        const size_t n = p.points.size();
+        const Vec2 lineOut = unit({after.points[1].x - after.points[0].x, after.points[1].y - after.points[0].y});
+        const Vec2 arrives = unit({p.points[n - 1].x - p.points[n - 2].x, p.points[n - 1].y - p.points[n - 2].y});
+        CHECK(lineOut.x * arrives.x + lineOut.y * arrives.y == Approx(1).margin(1e-9));
+    }
+    CHECK(r.worst < 1.5);
+
+    // A thin crescent sliver (2 px across, curving round a large circle): no circle.
+    const core::Image sliver = drawn(dir, {300, 300}, [](QPainter& p) {
+        p.setPen(QPen(Qt::black, 2.5));
+        p.setBrush(Qt::NoBrush);
+        p.drawArc(QRectF(10, 10, 280, 280), 30 * 16, 60 * 16);  // (a 60 degree arc of a 140 px radius)
+    });
+    const trace::Result s = trace::trace(sliver, trace::decode(sliver), {}, trace::Options{});
+    CHECK(s.circles == 0);
+    for (const trace::Piece* a : ofKind(s, trace::Piece::Kind::Arc)) {
+        CHECK(a->radius < 16);  // (no arc round the far side of a big circle either: 14 mm is its own)
+    }
+}

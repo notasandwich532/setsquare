@@ -118,6 +118,10 @@ void TraceTool::activate()
     m_smoothness->setToolTip(QObject::tr("0: all corners, sharp; 1.33: all curves. 1 is in between"));
     m_simple = m_panel->addCheck(QObject::tr("Simple geometry"), "traceSimple", true);
     m_simple->setToolTip(QObject::tr("Lines, arcs and circles where they fit, splines only where they don't"));
+    m_curves = m_panel->addChoice(QObject::tr("Curves"), "traceCurves",
+                                  {QObject::tr("Arcs where they fit"), QObject::tr("Tangent splines")});
+    m_curves->setToolTip(QObject::tr("Tangent splines: each curve between lines one spline, meeting them tangent (as "
+                                     "you'd draw a fingertip between its sides)"));
     m_tolerance = m_panel->addNumber(QObject::tr("Tolerance"), "traceTolerance", 1.0, 0.05, 20.0, QObject::tr(" px"));
     m_tolerance->setSingleStep(0.25);
     m_tolerance->setToolTip(QObject::tr("How far a line, arc or circle may stray from the traced outline"));
@@ -188,6 +192,7 @@ void TraceTool::syncPanel()
     m_panel->setRowVisible(m_colour, colour);
     m_panel->setRowVisible(m_closeness, colour);
     m_panel->setRowVisible(m_tolerance, m_simple->isChecked());
+    m_panel->setRowVisible(m_curves, m_simple->isChecked());
     m_colour->setIcon(swatch(m_picked));
     m_colour->setText(m_picked.name());
     const core::Sketch& s = doc().sketch();
@@ -251,6 +256,7 @@ trace::Options TraceTool::options() const
     o.despeckle = m_despeckle->value();
     o.smoothness = m_smoothness->value();
     o.simple = m_simple->isChecked();
+    o.splineCurves = m_curves->currentIndex() == 1;
     o.tolerance = m_tolerance->value();
     return o;
 }

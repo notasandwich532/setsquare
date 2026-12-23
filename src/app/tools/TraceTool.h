@@ -106,6 +106,7 @@ private:
     QSpinBox* m_despeckle = nullptr;
     QDoubleSpinBox* m_smoothness = nullptr;
     QCheckBox* m_simple = nullptr;
+    QComboBox* m_curves = nullptr;
     QDoubleSpinBox* m_tolerance = nullptr;
     QCheckBox* m_fill = nullptr;
     QLabel* m_summary = nullptr;

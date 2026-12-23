@@ -3178,7 +3178,7 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
            "flips, and whether it shows.")
         .def("trace", [](const SketchH&, py::handle image, py::object area, const std::string& pick, py::object threshold,
                          py::object color, double closeness, double blur, int close, int despeckle, double smoothness,
-                         bool simple, double tolerance, bool subpixel, py::object fill) {
+                         bool simple, double tolerance, bool subpixel, py::object fill, const std::string& curves) {
             const Id id = idOf(image);
             if (!sketch().hasImage(id)) {
                 throw py::value_error("not an image");
@@ -3205,6 +3205,10 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
             o.despeckle = despeckle;
             o.smoothness = smoothness;
             o.simple = simple;
+            if (curves != "arcs" && curves != "splines") {
+                throw py::value_error("curves: 'arcs' or 'splines'");
+            }
+            o.splineCurves = curves == "splines";
             o.tolerance = tolerance;
             QRect pixels;
             if (!area.is_none()) {
@@ -3251,13 +3255,13 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         }, py::arg("image"), py::arg("area") = py::none(), py::arg("pick") = "dark", py::arg("threshold") = py::none(),
            py::arg("color") = py::none(), py::arg("closeness") = 20.0, py::arg("blur") = 0.0, py::arg("close") = 0,
            py::arg("despeckle") = 8, py::arg("smoothness") = 1.0, py::arg("simple") = true, py::arg("tolerance") = 1.0,
-           py::arg("subpixel") = true, py::arg("fill") = true,
+           py::arg("subpixel") = true, py::arg("fill") = true, py::arg("curves") = "arcs",
            "Trace a reference image into geometry (Potrace), in a new sublayer 'Trace' of its layer. area: two opposite "
            "corners on the drawing (along the image's sides) to trace only that; else all of it. pick: 'dark' (darker "
            "than threshold, 0-255; None: found from the picture, Otsu), 'light', or 'color' (within closeness of "
            "color, as it looks: CIE Lab distance, 10 clearly different). blur: pixels, smoothed first (photos); close: "
            "gaps up to about twice this many pixels closed; despeckle: areas of fewer pixels left out; smoothness: 0 all corners .. 1.33 all curves. simple: "
-           "lines, arcs and circles where they fit within tolerance (pixels), else splines. subpixel: the outline moved onto the "
+           "lines, arcs and circles where they fit within tolerance (pixels), else splines. curves: 'arcs' where they fit, or 'splines': each curve between lines one spline tangent to them. subpixel: the outline moved onto the "
            "edges between pixels. fill: the traced colour (True), a colour, or False. Unconstrained. Returns what it "
            "made: {sublayer, outlines, lines, arcs, circles, splines, picked, color, threshold, worst (pixels: the "
            "furthest it strays from the edge), rms, worst_mm}.")

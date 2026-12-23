@@ -41,6 +41,8 @@ struct Options
     int despeckle = 8;           // areas (or holes) of fewer pixels than this are left out
     double smoothness = 1.0;     // Potrace's corner threshold: 0 all corners .. 1.33 all curves
     bool simple = true;          // lines, arcs and circles where they fit (else splines and lines)
+    bool splineCurves = false;   // simple: each curve between lines one spline, tangent to them
+                                 // (not arcs): as you'd draw a fingertip between its sides
     double tolerance = 1.0;      // pixels: how far simple geometry may stray from the outline
     bool subpixel = true;        // the outline moved onto the picture's edges between pixels
 };
@@ -53,13 +55,15 @@ struct Piece
         Line,    // points: its ends
         Arc,     // points: start, end (counter-clockwise round center)
         Circle,  // center, radius (the whole outline)
-        Spline,  // points: through them (fit); the whole outline if closed
+        Spline,  // points: through them (fit), or pulled by them (control); the whole outline if closed
     };
     Kind kind = Kind::Line;
     std::vector<core::Vec2> points;
     core::Vec2 center;
     double radius = 0.0;
     bool closed = false;  // (a spline that's the whole outline)
+    bool control = false;  // (a spline: pulled by its points, not through them; so it can leave a
+                           // line along it: tangent where they meet)
     bool reversed = false;  // (an arc running against the outline: its start is the outline's later end)
     double error = 0.0;     // pixels: the furthest the traced edge is from it
 };
