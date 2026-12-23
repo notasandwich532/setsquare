@@ -389,7 +389,7 @@ r = s.trace(im, area=((x0, y0), (x1, y1)),        # (two opposite corners on the
             curves="arcs",                        # or "splines": curves between lines tangent splines
             level=0,                              # degrees: lines nearly level/upright constrained so
             subpixel=True,                        # the edge found between pixels
-            fill=True)                            # the traced colour, a colour, or False
+            fill=False)                           # unfilled; True: the traced colour; or a colour
 r   # {"sublayer": "Trace", "lines": 12, "arcs": 8, "circles": 1, "splines": 0, "threshold": 131,
     #  "worst": 0.4, "rms": 0.1 (pixels: how far it strays from the edge), "worst_mm": 0.04, ...}
 ```

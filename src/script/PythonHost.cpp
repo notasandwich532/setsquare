@@ -3256,7 +3256,7 @@ PYBIND11_EMBEDDED_MODULE(setsquare, m)
         }, py::arg("image"), py::arg("area") = py::none(), py::arg("pick") = "dark", py::arg("threshold") = py::none(),
            py::arg("color") = py::none(), py::arg("closeness") = 20.0, py::arg("blur") = 0.0, py::arg("close") = 0,
            py::arg("despeckle") = 8, py::arg("smoothness") = 1.0, py::arg("simple") = true, py::arg("tolerance") = 1.0,
-           py::arg("subpixel") = true, py::arg("fill") = true, py::arg("curves") = "arcs", py::arg("level") = 0.0,
+           py::arg("subpixel") = true, py::arg("fill") = false, py::arg("curves") = "arcs", py::arg("level") = 0.0,
            "Trace a reference image into geometry (Potrace), in a new sublayer 'Trace' of its layer. area: two opposite "
            "corners on the drawing (along the image's sides) to trace only that; else all of it. pick: 'dark' (darker "
            "than threshold, 0-255; None: found from the picture, Otsu), 'light', or 'color' (within closeness of "

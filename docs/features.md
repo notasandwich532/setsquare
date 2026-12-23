@@ -571,8 +571,8 @@ Turns an image (or part of it) into geometry: the outlines of its dark parts, li
 colour. Where they fit it uses **lines, arcs and circles** (a rounded rectangle traces as four lines
 and four arcs, a hole as a circle), and splines only where nothing simpler does. The geometry is
 unconstrained, its lines and arcs ending on shared points, so it's easy to constrain by hand. It
-goes into a new sublayer, **Trace**, of the image's layer, filled with the traced colour if you
-like. Calibrate the image first and the geometry comes out at true size.
+goes into a new sublayer, **Trace**, of the image's layer, unfilled unless you tick Fill (then
+filled with the traced colour). Calibrate the image first and the geometry comes out at true size.
 
 Pick it on the toolbar (beside Insert Image) or from an image's row in the Browser (**Trace...**),
 then **drag a box on the image** to trace only that part. The box stays, bright green: drag its
@@ -600,7 +600,7 @@ rounded corner comes out within about 1% of its radius, a quarter turn exactly.
 | Curves | **Arcs where they fit**, or **Tangent splines**: each curve between lines one spline, meeting them tangent (as you'd draw a fingertip between its sides; a spline that meets a line smoothly is made tangent to it either way). |
 | Tolerance | How far (in pixels) a line, arc or circle may stray from the traced outline. |
 | Level lines, Within | Off unless ticked: lines within this many degrees of level or upright get a Horizontal or Vertical constraint (and are squared up; what they meet follows). |
-| Fill | Fill what's traced with its average colour. |
+| Fill | Fill what's traced with its average colour (off at first). |
 
 The trace is one step in the command history: an `s.trace(...)` with all its settings, which makes it again. Its sublayer keeps a note of the image, the area, the settings and what it made: right-click the sublayer in the Browser, **Info…**.
 

@@ -13,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QLabel>
@@ -215,7 +216,7 @@ TEST_CASE("Trace: rounded corners are arcs between lines, ending where the lines
     }
 }
 
-TEST_CASE("Trace Image tool: the image's preview; a box for part of it; OK makes it, filled, in a new sublayer", "[trace]")
+TEST_CASE("Trace Image tool: the image's preview; a box for part of it; OK makes it (filled if asked: Fill is off at first) in a new sublayer", "[trace]")
 {
     Fixture f;
     f.view.setTool(ToolKind::Trace);
@@ -234,6 +235,10 @@ TEST_CASE("Trace Image tool: the image's preview; a box for part of it; OK makes
     CHECK(r.lines == 4);
     CHECK(r.circles == 1);  // (its hole)
 
+    auto* fill = tool->panel()->findChild<QCheckBox*>("traceFill");
+    REQUIRE(fill != nullptr);
+    CHECK(!fill->isChecked());  // (off at first)
+    fill->setChecked(true);
     const Id before = f.doc.sketch().activeSublayer();
     REQUIRE(tool->make());
     const core::Sketch& s = f.doc.sketch();

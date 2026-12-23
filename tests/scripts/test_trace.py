@@ -26,8 +26,14 @@ path = os.path.join(tempfile.mkdtemp(), "shapes.png")
 png(path, 120, 80, pixel)
 im = s.image(path, at=(0, 0), width=12)  # (0.1 mm a pixel)
 
-# Dark: the square only (the blue's brightness is over the threshold), four lines, filled.
+# Unfilled unless asked.
 r = s.trace(im, pick="dark", threshold=60)
+assert not s.fills and "fill=False" in [h for h in doc.history if h.startswith("s.trace(")][0], (s.fills, doc.history)
+doc.new()
+im = s.image(path, at=(0, 0), width=12)
+
+# Dark: the square only (the blue's brightness is over the threshold), four lines, filled.
+r = s.trace(im, pick="dark", threshold=60, fill=True)
 assert (r["lines"], r["arcs"], r["circles"], r["splines"]) == (4, 0, 0, 0), r
 assert r["sublayer"] == "Trace" and s.sublayer.name == "Trace", r
 lines = [l for l in s.lines if l.sublayer.name == "Trace"]

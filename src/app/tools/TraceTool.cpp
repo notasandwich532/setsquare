@@ -130,7 +130,7 @@ void TraceTool::activate()
     m_levelWithin = m_panel->addNumber(QObject::tr("Within"), "traceLevelWithin", 2.0, 0.1, 45.0, QObject::tr(" °"));
     m_levelWithin->setSingleStep(0.5);
     m_levelWithin->setToolTip(QObject::tr("How far off level or upright a line may be and still be made so"));
-    m_fill = m_panel->addCheck(QObject::tr("Fill"), "traceFill", true);
+    m_fill = m_panel->addCheck(QObject::tr("Fill"), "traceFill", false);
     m_fill->setToolTip(QObject::tr("Fill what's traced with its average colour"));
     m_summary = new QLabel;
     m_summary->setObjectName(QStringLiteral("traceSummary"));
