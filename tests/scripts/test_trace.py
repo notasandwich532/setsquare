@@ -81,4 +81,22 @@ saved = os.path.join(os.path.dirname(path), "traced.setsq")
 doc.save(saved)
 doc.open(saved)
 assert s.sublayers[1].info == info
+# Level lines (off unless asked): the square turned 1.5 degrees, traced within 2: its sides held
+# horizontal and vertical (and made so); turned 10, none.
+for turn, held in ((1.5, 4), (10, 0)):
+    doc.new()
+    tilted = s.image(path, at=(0, 0), width=12, angle=turn)
+    r = s.trace(tilted, pick="dark", threshold=60, level=2)
+    kinds = sorted(c.type for c in s.constraints)
+    assert len(kinds) == held and (held == 0 or kinds == ["horizontal", "horizontal", "vertical", "vertical"]), (turn, kinds)
+    assert s.solve().ok
+    if held:
+        for l in s.lines:
+            assert abs(l.p1.x - l.p2.x) < 1e-9 or abs(l.p1.y - l.p2.y) < 1e-9, (l.p1.pos, l.p2.pos)
+        assert s.sublayer.info["Levelled"].startswith("4 lines"), s.sublayer.info
+    assert "level=2" in [h for h in doc.history if h.startswith("s.trace(")][0]
+doc.new()
+s.trace(s.image(path, at=(0, 0), width=12, angle=1.5), pick="dark", threshold=60)
+assert not s.constraints  # (off by default)
+
 print("ok")

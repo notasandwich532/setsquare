@@ -44,6 +44,8 @@ struct Options
     bool splineCurves = false;   // simple: each curve between lines one spline, tangent to them
                                  // (not arcs): as you'd draw a fingertip between its sides
     double tolerance = 1.0;      // pixels: how far simple geometry may stray from the outline
+    double level = 0.0;          // degrees: lines within this of level or upright (on the drawing)
+                                 // are constrained horizontal or vertical (0: none, the default)
     bool subpixel = true;        // the outline moved onto the picture's edges between pixels
 };
 

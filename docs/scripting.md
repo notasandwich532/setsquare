@@ -387,6 +387,7 @@ r = s.trace(im, area=((x0, y0), (x1, y1)),        # (two opposite corners on the
             smoothness=1.0,                       # 0 corners .. 1.33 curves
             simple=True, tolerance=1.0,           # lines, arcs, circles within tolerance (pixels)
             curves="arcs",                        # or "splines": curves between lines tangent splines
+            level=0,                              # degrees: lines nearly level/upright constrained so
             subpixel=True,                        # the edge found between pixels
             fill=True)                            # the traced colour, a colour, or False
 r   # {"sublayer": "Trace", "lines": 12, "arcs": 8, "circles": 1, "splines": 0, "threshold": 131,

@@ -599,6 +599,7 @@ rounded corner comes out within about 1% of its radius, a quarter turn exactly.
 | Simple geometry | Lines, arcs and circles where they fit; off: splines between Potrace's corners. |
 | Curves | **Arcs where they fit**, or **Tangent splines**: each curve between lines one spline, meeting them tangent (as you'd draw a fingertip between its sides; a spline that meets a line smoothly is made tangent to it either way). |
 | Tolerance | How far (in pixels) a line, arc or circle may stray from the traced outline. |
+| Level lines, Within | Off unless ticked: lines within this many degrees of level or upright get a Horizontal or Vertical constraint (and are squared up; what they meet follows). |
 | Fill | Fill what's traced with its average colour. |
 
 The trace is one step in the command history: an `s.trace(...)` with all its settings, which makes it again. Its sublayer keeps a note of the image, the area, the settings and what it made: right-click the sublayer in the Browser, **Info…**.

@@ -125,6 +125,11 @@ void TraceTool::activate()
     m_tolerance = m_panel->addNumber(QObject::tr("Tolerance"), "traceTolerance", 1.0, 0.05, 20.0, QObject::tr(" px"));
     m_tolerance->setSingleStep(0.25);
     m_tolerance->setToolTip(QObject::tr("How far a line, arc or circle may stray from the traced outline"));
+    m_level = m_panel->addCheck(QObject::tr("Level lines"), "traceLevel", false);
+    m_level->setToolTip(QObject::tr("Constrain lines nearly level or upright horizontal or vertical"));
+    m_levelWithin = m_panel->addNumber(QObject::tr("Within"), "traceLevelWithin", 2.0, 0.1, 45.0, QObject::tr(" °"));
+    m_levelWithin->setSingleStep(0.5);
+    m_levelWithin->setToolTip(QObject::tr("How far off level or upright a line may be and still be made so"));
     m_fill = m_panel->addCheck(QObject::tr("Fill"), "traceFill", true);
     m_fill->setToolTip(QObject::tr("Fill what's traced with its average colour"));
     m_summary = new QLabel;
@@ -193,6 +198,7 @@ void TraceTool::syncPanel()
     m_panel->setRowVisible(m_closeness, colour);
     m_panel->setRowVisible(m_tolerance, m_simple->isChecked());
     m_panel->setRowVisible(m_curves, m_simple->isChecked());
+    m_panel->setRowVisible(m_levelWithin, m_level->isChecked());
     m_colour->setIcon(swatch(m_picked));
     m_colour->setText(m_picked.name());
     const core::Sketch& s = doc().sketch();
@@ -257,6 +263,7 @@ trace::Options TraceTool::options() const
     o.smoothness = m_smoothness->value();
     o.simple = m_simple->isChecked();
     o.splineCurves = m_curves->currentIndex() == 1;
+    o.level = m_level->isChecked() ? m_levelWithin->value() : 0.0;
     o.tolerance = m_tolerance->value();
     return o;
 }

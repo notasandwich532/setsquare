@@ -2060,7 +2060,7 @@ QString made(const Result& r)
 
 namespace
 {
-void addPieces(Editor& ed, const Result& result, const QColor& fill);  // (below)
+int addPieces(Editor& ed, const Result& result, const QColor& fill, double level);  // (below: the lines levelled)
 
 QString num(double v)
 {
@@ -2099,7 +2099,7 @@ QString traceCall(const core::Sketch& s, const Result& r, const QColor& fill, co
          << QStringLiteral("despeckle=%1").arg(o.despeckle) << QStringLiteral("smoothness=%1").arg(num(o.smoothness))
          << QStringLiteral("simple=%1").arg(o.simple ? QStringLiteral("True") : QStringLiteral("False"))
          << QStringLiteral("curves=\"%1\"").arg(o.splineCurves ? QStringLiteral("splines") : QStringLiteral("arcs"))
-         << QStringLiteral("tolerance=%1").arg(num(o.tolerance))
+         << QStringLiteral("tolerance=%1").arg(num(o.tolerance)) << QStringLiteral("level=%1").arg(num(o.level))
          << QStringLiteral("subpixel=%1").arg(o.subpixel ? QStringLiteral("True") : QStringLiteral("False"));
     args << QStringLiteral("fill=%1").arg(!fill.isValid() ? QStringLiteral("False")
                                           : fill == r.colour ? QStringLiteral("True")
@@ -2148,6 +2148,7 @@ std::vector<std::pair<std::string, std::string>> infoOf(const core::Sketch& s, c
         add(QObject::tr("Curves"), o.splineCurves ? QObject::tr("Tangent splines") : QObject::tr("Arcs where they fit"));
         add(QObject::tr("Tolerance"), QObject::tr("%1 px").arg(num(o.tolerance)));
     }
+    add(QObject::tr("Level lines"), o.level > 0 ? QObject::tr("Within %1 degrees").arg(num(o.level)) : QObject::tr("No"));
     add(QObject::tr("Edges between pixels"), yes(o.subpixel));
     add(QObject::tr("Fill"), fill.isValid() ? fill.name() : QObject::tr("None"));
     add(QObject::tr("Made"), made(r).isEmpty() ? QObject::tr("Nothing") : made(r));
@@ -2166,8 +2167,18 @@ core::Id add(Editor& ed, const Result& result, const QColor& fill, core::Id imag
     {
         Editor::Quiet quiet(ed);  // (s.trace(...) stands for all of it)
         sublayer = ed.addSublayer(Editor::uniqueSublayerName(ed.sketch(), QObject::tr("Trace")));
-        addPieces(ed, result, fill);
-        ed.setSublayerInfo(sublayer, infoOf(ed.sketch(), result, fill, image, options, call));
+        const int levelled = addPieces(ed, result, fill, options.level);
+        auto info = infoOf(ed.sketch(), result, fill, image, options, call);
+        if (options.level > 0) {
+            // (after what it made: how many of its lines are held level or upright)
+            const std::string madeKey = QObject::tr("Made").toStdString();
+            const auto at = std::ranges::find_if(info, [&](const auto& kv) { return kv.first == madeKey; });
+            info.insert(at == info.end() ? at : at + 1,
+                        {QObject::tr("Levelled").toStdString(),
+                         QObject::tr("%1 lines held horizontal or vertical (within %2 degrees)")
+                             .arg(levelled).arg(num(options.level)).toStdString()});
+        }
+        ed.setSublayerInfo(sublayer, std::move(info));
     }
     ed.note(call);
     return sublayer;
@@ -2175,8 +2186,9 @@ core::Id add(Editor& ed, const Result& result, const QColor& fill, core::Id imag
 
 namespace
 {
-void addPieces(Editor& ed, const Result& result, const QColor& fill)
+int addPieces(Editor& ed, const Result& result, const QColor& fill, double level)
 {
+    int levelled = 0;
     for (const Outline& o : result.outlines) {
         if (o.pieces.size() == 1 && o.pieces[0].kind == Piece::Kind::Circle) {
             const Piece& p = o.pieces[0];
@@ -2212,7 +2224,24 @@ void addPieces(Editor& ed, const Result& result, const QColor& fill)
             const Piece& p = o.pieces[i];
             const core::Id a = joint[i], b = joint[(i + 1) % joint.size()];
             switch (p.kind) {
-                case Piece::Kind::Line: ed.line(a, b); break;
+                case Piece::Kind::Line: {
+                    const core::Id l = ed.line(a, b);
+                    // Within `level` of level or upright: held so (the solver squares it up, what it
+                    // meets following).
+                    if (level > 0) {
+                        const double dx = std::abs(p.points[1].x - p.points[0].x), dy = std::abs(p.points[1].y - p.points[0].y);
+                        const double tilt = std::atan2(dy, dx) * 180 / std::numbers::pi;  // (0 level .. 90 upright)
+                        if (tilt <= level) {
+                            ed.constrain(core::ConstraintType::Horizontal, {l});
+                            ++levelled;
+                        }
+                        else if (90 - tilt <= level) {
+                            ed.constrain(core::ConstraintType::Vertical, {l});
+                            ++levelled;
+                        }
+                    }
+                    break;
+                }
                 case Piece::Kind::Arc: {
                     const core::Id c = ed.point(p.center.x, p.center.y);
                     p.reversed ? ed.arc(c, b, a) : ed.arc(c, a, b);
@@ -2236,6 +2265,7 @@ void addPieces(Editor& ed, const Result& result, const QColor& fill)
                                             static_cast<std::uint8_t>(fill.blue()), 255},
                 {}, {}, true);
     }
+    return levelled;
 }
 }  // namespace
 
